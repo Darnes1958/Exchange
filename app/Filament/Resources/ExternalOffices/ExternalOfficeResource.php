@@ -3,7 +3,9 @@
 namespace App\Filament\Resources\ExternalOffices;
 
 use App\Filament\Concerns\ShowsInCashierDataLists;
+use App\Filament\Forms\CountrySelect;
 use App\Filament\Forms\TextInput;
+use App\Models\Country;
 use App\Filament\Resources\ExternalOffices\Pages\CreateExternalOffice;
 use App\Filament\Resources\ExternalOffices\Pages\EditExternalOffice;
 use App\Filament\Resources\ExternalOffices\Pages\ListExternalOffices;
@@ -60,7 +62,7 @@ class ExternalOfficeResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with(['balances.currency']);
+        return parent::getEloquentQuery()->with(['country', 'balances.currency']);
     }
 
     public static function form(Schema $schema): Schema
@@ -70,6 +72,7 @@ class ExternalOfficeResource extends Resource
                 ->label('اسم المكتب')
                 ->required()
                 ->maxLength(255),
+            CountrySelect::make(),
             Toggle::make('is_active')
                 ->label('نشط')
                 ->default(true),
@@ -84,6 +87,12 @@ class ExternalOfficeResource extends Resource
         return $table
             ->columns([
                 TextColumn::make('name')->label('المكتب')->searchable(),
+                TextColumn::make('country.name')
+                    ->label('الدولة')
+                    ->formatStateUsing(fn (?string $state, ExternalOffice $record): string => $record->country instanceof Country
+                        ? $record->country->label()
+                        : (string) $state)
+                    ->searchable(),
                 TextColumn::make('balances_summary')
                     ->label('الأرصدة')
                     ->state(fn (ExternalOffice $record): string => $record->balancesSummary()),

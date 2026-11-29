@@ -8,4 +8,9 @@ use Filament\Resources\Pages\CreateRecord;
 class CreateVisaBank extends CreateRecord
 {
     protected static string $resource = VisaBankResource::class;
+
+    protected function getRedirectUrl(): string
+    {
+        return $this->getResourceUrl('edit');
+    }
 }

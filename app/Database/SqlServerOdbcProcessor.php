@@ -41,16 +41,14 @@ class SqlServerOdbcProcessor extends SqlServerProcessor
             return $value;
         }
 
-        if (preg_match('//u', $value) === 1 && ! preg_match('/[\x80-\xFF]/', $value)) {
+        if (preg_match('//u', $value) === 1) {
             return $value;
         }
 
-        if (preg_match('//u', $value) === 1 && preg_match('/[\xD8-\xDB][\x80-\xBF]/', $value)) {
-            return $value;
-        }
+        $decoded = @iconv('CP1256', 'UTF-8//IGNORE', $value);
 
-        $decoded = @iconv('CP1256', 'UTF-8', $value);
-
-        return is_string($decoded) && $decoded !== '' ? $decoded : $value;
+        return is_string($decoded) && $decoded !== '' && preg_match('//u', $decoded) === 1
+            ? $decoded
+            : $value;
     }
 }

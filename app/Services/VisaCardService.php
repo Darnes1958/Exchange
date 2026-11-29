@@ -17,6 +17,7 @@ use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\VisaBank;
+use App\Models\VisaBankBranch;
 use App\Models\VisaCard;
 use App\Models\VisaCardEvent;
 use App\Models\VisaCardHolder;
@@ -43,7 +44,6 @@ class VisaCardService
             $cardNumber = self::cardNumber($data['card_number'] ?? '');
             $purchasePrice = self::money($data['purchase_price'] ?? 0);
             $purchaseUsd = self::money($data['purchase_usd_balance'] ?? 0);
-            $branch = trim((string) ($data['bank_branch'] ?? ''));
             $account = trim((string) ($data['account_number'] ?? ''));
 
             if ((float) $purchasePrice <= 0) {
@@ -58,11 +58,13 @@ class VisaCardService
                 ]);
             }
 
-            if ($branch === '' || $account === '') {
+            if ($account === '') {
                 throw ValidationException::withMessages([
-                    'bank_branch' => 'أدخل فرع المصرف ورقم الحساب.',
+                    'account_number' => 'أدخل رقم الحساب.',
                 ]);
             }
+
+            $branch = self::branch($bank, $data['visa_bank_branch_id'] ?? null);
 
             $stage = (float) $purchaseUsd > 0 ? VisaCardStage::Loaded : VisaCardStage::New;
 
@@ -71,7 +73,7 @@ class VisaCardService
             $card = new VisaCard([
                 'code' => self::uniqueCode(),
                 'visa_bank_id' => $bank->id,
-                'bank_branch' => $branch,
+                'visa_bank_branch_id' => $branch->id,
                 'account_number' => $account,
                 'card_number' => $cardNumber,
                 'holder_name' => $holder->name,
@@ -495,6 +497,22 @@ class VisaCardService
         }
 
         return $bank;
+    }
+
+    private static function branch(VisaBank $bank, mixed $id): VisaBankBranch
+    {
+        $branch = VisaBankBranch::query()
+            ->whereKey($id)
+            ->where('visa_bank_id', $bank->id)
+            ->first();
+
+        if (! $branch instanceof VisaBankBranch || ! $branch->is_active) {
+            throw ValidationException::withMessages([
+                'visa_bank_branch_id' => 'اختر فرعاً تابعاً للمصرف.',
+            ]);
+        }
+
+        return $branch;
     }
 
     private static function supplier(mixed $id): VisaSupplier

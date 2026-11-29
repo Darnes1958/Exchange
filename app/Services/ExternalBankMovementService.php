@@ -11,6 +11,8 @@ use App\Models\BankAccountBalance;
 use App\Models\Branch;
 use App\Models\CompanySetting;
 use App\Models\Currency;
+use App\Models\ExternalAccount;
+use App\Models\ExternalAccountBalance;
 use App\Models\ExternalBankMovement;
 use App\Models\ExternalBeneficiary;
 use App\Models\ExternalSource;
@@ -58,11 +60,11 @@ class ExternalBankMovementService
                 ]);
             }
 
-            $account = BankAccount::query()->lockForUpdate()->find($data['bank_account_id'] ?? null);
+            $account = ExternalAccount::query()->lockForUpdate()->find($data['external_account_id'] ?? null);
 
-            if (! $account instanceof BankAccount || ! $account->is_active || $account->type !== BankAccountType::Foreign) {
+            if (! $account instanceof ExternalAccount || ! $account->is_active) {
                 throw ValidationException::withMessages([
-                    'bank_account_id' => 'اختر حساباً خارجياً نشطاً.',
+                    'external_account_id' => 'اختر حساباً خارجياً نشطاً.',
                 ]);
             }
 
@@ -161,7 +163,7 @@ class ExternalBankMovementService
             }
 
             return ExternalBankMovement::query()->create([
-                'bank_account_id' => $account->id,
+                'external_account_id' => $account->id,
                 'direction' => $direction,
                 'purpose' => $purpose,
                 'reference' => $reference,
@@ -181,17 +183,17 @@ class ExternalBankMovementService
         });
     }
 
-    private static function applyBalance(ExternalBankDirection $direction, BankAccount $account, int $currencyId, string $amount, string $code): void
+    private static function applyBalance(ExternalBankDirection $direction, ExternalAccount $account, int $currencyId, string $amount, string $code): void
     {
-        $balance = BankAccountBalance::query()
-            ->where('bank_account_id', $account->id)
+        $balance = ExternalAccountBalance::query()
+            ->where('external_account_id', $account->id)
             ->where('currency_id', $currencyId)
             ->lockForUpdate()
             ->first();
 
-        if (! $balance instanceof BankAccountBalance) {
-            $balance = new BankAccountBalance;
-            $balance->bank_account_id = $account->id;
+        if (! $balance instanceof ExternalAccountBalance) {
+            $balance = new ExternalAccountBalance;
+            $balance->external_account_id = $account->id;
             $balance->currency_id = $currencyId;
             $balance->opening_balance = 0;
             $balance->save();

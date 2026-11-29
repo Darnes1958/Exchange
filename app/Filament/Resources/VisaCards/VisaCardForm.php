@@ -4,6 +4,7 @@ namespace App\Filament\Resources\VisaCards;
 
 use App\Filament\Forms\TextInput;
 use App\Models\VisaBank;
+use App\Models\VisaBankBranch;
 use App\Models\VisaCard;
 use App\Models\VisaCardHolder;
 use App\Models\VisaSupplier;
@@ -64,7 +65,9 @@ class VisaCardForm
                 ->searchable()
                 ->preload()
                 ->required()
+                ->live()
                 ->native(false)
+                ->afterStateUpdated(fn (Set $set) => $set('visa_bank_branch_id', null))
                 ->createOptionForm(fn (): array => [
                     TextInput::make('name')->label('اسم المصرف')->required()->maxLength(255),
                 ])
@@ -73,10 +76,33 @@ class VisaCardForm
                     ->label('مصرف جديد')
                     ->modalHeading('مصرف فيزا جديد')
                     ->modalSubmitActionLabel('حفظ')),
-            TextInput::make('bank_branch')
+            Select::make('visa_bank_branch_id')
                 ->label('الفرع')
+                ->options(function (Get $get, ?VisaCard $record): array {
+                    $bankId = $get('visa_bank_id');
+
+                    if (blank($bankId)) {
+                        return [];
+                    }
+
+                    return VisaBankBranch::query()
+                        ->where('visa_bank_id', $bankId)
+                        ->where(function (Builder $query) use ($record): void {
+                            $query->where('is_active', true);
+
+                            if ($record?->visa_bank_branch_id) {
+                                $query->orWhereKey($record->visa_bank_branch_id);
+                            }
+                        })
+                        ->orderBy('name')
+                        ->pluck('name', 'id')
+                        ->all();
+                })
+                ->visible(fn (Get $get): bool => filled($get('visa_bank_id')))
+                ->searchable()
                 ->required()
-                ->maxLength(255),
+                ->native(false)
+                ->helperText('فروع المصرف المختار فقط. تُضاف الفروع من شاشة المصرف بعد حفظه.'),
             TextInput::make('account_number')
                 ->label('رقم الحساب')
                 ->required()

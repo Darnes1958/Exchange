@@ -37,4 +37,9 @@ class VisaBank extends CompanyModel
     {
         return $this->hasMany(VisaCard::class);
     }
+
+    public function branches(): HasMany
+    {
+        return $this->hasMany(VisaBankBranch::class);
+    }
 }

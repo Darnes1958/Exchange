@@ -1,4 +1,15 @@
 <style>
+    .fi {
+        --font-family: "Segoe UI", Tahoma, "Inter Variable", sans-serif;
+    }
+
+    .fi-ta-text-item,
+    .fi-input,
+    .fi-select-input,
+    .fi-fo-placeholder {
+        unicode-bidi: plaintext;
+    }
+
     .deal-create-compact .fi-header { display: none; }
     .deal-create-compact .fi-fo-field { --cols-spacing: 0.55rem; margin-block: 0.35rem; }
     .deal-create-compact .fi-sc-flex { gap: 0.5rem; }

@@ -9,6 +9,7 @@ use App\Enums\ExternalSettlement;
 use App\Filament\Forms\TextInput;
 use App\Models\BankAccount;
 use App\Models\Currency;
+use App\Models\ExternalAccount;
 use App\Models\User;
 use App\Services\ExternalBankMovementService;
 use Illuminate\Validation\ValidationException;
@@ -86,19 +87,20 @@ class ExternalBankMovementForm
                     && $get('settlement') === ExternalSettlement::Bank->value)
                 ->dehydrated(fn (Get $get): bool => $get('purpose') === ExternalBankPurpose::Currency->value
                     && $get('settlement') === ExternalSettlement::Bank->value),
-            Select::make('bank_account_id')
+            Select::make('external_account_id')
                 ->label('الحساب الخارجي')
-                ->options(fn (): array => BankAccount::query()
-                    ->where('type', BankAccountType::Foreign->value)
+                ->options(fn (): array => ExternalAccount::query()
+                    ->with('country')
                     ->where('is_active', true)
-                    ->orderBy('bank_name')
+                    ->orderBy('sort_order')
+                    ->orderBy('name')
                     ->get()
-                    ->mapWithKeys(fn (BankAccount $account): array => [$account->id => $account->label()])
+                    ->mapWithKeys(fn (ExternalAccount $account): array => [$account->id => $account->label()])
                     ->all())
-                ->default(fn (): mixed => BankAccount::query()
-                    ->where('type', BankAccountType::Foreign->value)
+                ->default(fn (): mixed => ExternalAccount::query()
                     ->where('is_active', true)
-                    ->orderBy('id')
+                    ->orderBy('sort_order')
+                    ->orderBy('name')
                     ->value('id'))
                 ->searchable()
                 ->preload()

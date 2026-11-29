@@ -20,11 +20,11 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
-use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class BankAccountResource extends Resource
 {
@@ -44,6 +44,11 @@ class BankAccountResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->where('type', BankAccountType::Local->value);
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
@@ -56,13 +61,6 @@ class BankAccountResource extends Resource
                 ->required()
                 ->maxLength(255)
                 ->unique(ignoreRecord: true),
-            Select::make('type')
-                ->label('النوع')
-                ->options(BankAccountType::options())
-                ->default(BankAccountType::Local->value)
-                ->required()
-                ->native(false)
-                ->live(),
             Toggle::make('is_active')
                 ->label('نشط')
                 ->default(true),
@@ -71,7 +69,7 @@ class BankAccountResource extends Resource
                 ->columnSpanFull(),
             Repeater::make('balances')
                 ->label('أرصدة العملات')
-                ->helperText('الرصيد الحالي ناتج الرصيد المنقول وحركات الإيداع والسحب، ولا يُعدَّل يدوياً. الرصيد المنقول يعدّله المبرمج فقط، بطلب من مدير الشركة. الحساب المحلي بالدينار الليبي والدولار الأمريكي، والحساب الأجنبي بالعملات الأجنبية.')
+                ->helperText('الرصيد الحالي ناتج الرصيد المنقول وحركات الإيداع والسحب، ولا يُعدَّل يدوياً. الرصيد المنقول يعدّله المبرمج فقط، بطلب من مدير الشركة. المصرف المحلي بالدينار الليبي والدولار الأمريكي.')
                 ->relationship()
                 ->addActionLabel('إضافة عملة')
                 ->deletable(fn (): bool => static::canAdjustCarriedBalance())
@@ -87,24 +85,14 @@ class BankAccountResource extends Resource
                         ->label('العملة')
                         ->hiddenLabel()
                         ->allowHtml()
-                        ->options(function (Get $get): array {
-                            $type = $get('../../type');
-                            $typeValue = $type instanceof BankAccountType ? $type->value : $type;
-                            $isLocal = $typeValue !== BankAccountType::Foreign->value;
-
-                            return Currency::query()
-                                ->when(
-                                    $isLocal,
-                                    fn ($query) => $query->whereIn('code', ['LYD', 'USD']),
-                                    fn ($query) => $query->where('code', '!=', 'LYD'),
-                                )
-                                ->orderBy('code')
-                                ->get()
-                                ->mapWithKeys(fn (Currency $currency): array => [
-                                    $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
-                                ])
-                                ->all();
-                        })
+                        ->options(fn (): array => Currency::query()
+                            ->whereIn('code', ['LYD', 'USD'])
+                            ->orderBy('code')
+                            ->get()
+                            ->mapWithKeys(fn (Currency $currency): array => [
+                                $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
+                            ])
+                            ->all())
                         ->searchable()
                         ->required()
                         ->disableOptionsWhenSelectedInSiblingRepeaterItems(),
@@ -134,9 +122,6 @@ class BankAccountResource extends Resource
             ->columns([
                 TextColumn::make('bank_name')->label('المصرف')->searchable(),
                 TextColumn::make('account_number')->label('رقم الحساب')->searchable(),
-                TextColumn::make('type')
-                    ->label('النوع')
-                    ->formatStateUsing(fn (BankAccountType|string|null $state): string => $state instanceof BankAccountType ? $state->label() : (string) $state),
                 TextColumn::make('balances_count')->counts('balances')->label('عدد العملات'),
                 IconColumn::make('is_active')->label('نشط')->boolean(),
             ])

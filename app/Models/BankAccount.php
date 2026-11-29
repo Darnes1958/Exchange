@@ -18,6 +18,10 @@ class BankAccount extends CompanyModel
 
     protected static function booted(): void
     {
+        static::creating(function (BankAccount $account): void {
+            $account->type = BankAccountType::Local;
+        });
+
         static::updating(function (BankAccount $account): void {
             if (! $account->isDirty('type')) {
                 return;

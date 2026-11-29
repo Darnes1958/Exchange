@@ -9,6 +9,7 @@ class TransferOffice extends CompanyModel
 {
     protected $fillable = [
         'name',
+        'city',
         'balance',
     ];
 

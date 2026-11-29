@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ExternalOffice extends CompanyModel
@@ -13,6 +14,7 @@ class ExternalOffice extends CompanyModel
 
     protected $fillable = [
         'name',
+        'country_id',
         'is_active',
         'notes',
     ];
@@ -31,6 +33,11 @@ class ExternalOffice extends CompanyModel
         return [
             'is_active' => 'boolean',
         ];
+    }
+
+    public function country(): BelongsTo
+    {
+        return $this->belongsTo(Country::class);
     }
 
     public function balances(): HasMany

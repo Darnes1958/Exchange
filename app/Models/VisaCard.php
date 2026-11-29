@@ -11,7 +11,7 @@ class VisaCard extends CompanyModel
     protected $fillable = [
         'code',
         'visa_bank_id',
-        'bank_branch',
+        'visa_bank_branch_id',
         'account_number',
         'card_number',
         'holder_name',
@@ -62,6 +62,11 @@ class VisaCard extends CompanyModel
     public function bank(): BelongsTo
     {
         return $this->belongsTo(VisaBank::class, 'visa_bank_id');
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(VisaBankBranch::class, 'visa_bank_branch_id');
     }
 
     public function supplier(): BelongsTo

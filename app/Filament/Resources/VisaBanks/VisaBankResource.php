@@ -7,6 +7,7 @@ use App\Filament\Forms\TextInput;
 use App\Filament\Resources\VisaBanks\Pages\CreateVisaBank;
 use App\Filament\Resources\VisaBanks\Pages\EditVisaBank;
 use App\Filament\Resources\VisaBanks\Pages\ListVisaBanks;
+use App\Filament\Resources\VisaBanks\RelationManagers\VisaBankBranchesRelationManager;
 use App\Models\VisaBank;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -60,7 +61,8 @@ class VisaBankResource extends Resource
             TextInput::make('name')
                 ->label('اسم المصرف')
                 ->required()
-                ->maxLength(255),
+                ->maxLength(255)
+                ->helperText('بعد حفظ المصرف تُضاف فروعه من جدول الفروع في شاشة التعديل.'),
             Toggle::make('is_active')
                 ->label('نشط')
                 ->default(true),
@@ -75,6 +77,7 @@ class VisaBankResource extends Resource
         return $table
             ->columns([
                 TextColumn::make('name')->label('المصرف')->searchable(),
+                TextColumn::make('branches_count')->counts('branches')->label('الفروع'),
                 TextColumn::make('cards_count')->counts('cards')->label('البطاقات'),
                 IconColumn::make('is_active')->label('نشط')->boolean(),
             ])
@@ -83,6 +86,13 @@ class VisaBankResource extends Resource
                 EditAction::make(),
                 static::cancelAction(),
             ]);
+    }
+
+    public static function getRelations(): array
+    {
+        return [
+            VisaBankBranchesRelationManager::class,
+        ];
     }
 
     public static function getPages(): array

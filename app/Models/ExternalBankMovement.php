@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class ExternalBankMovement extends CompanyModel
 {
     protected $fillable = [
-        'bank_account_id',
+        'external_account_id',
         'direction',
         'purpose',
         'reference',
@@ -41,9 +41,9 @@ class ExternalBankMovement extends CompanyModel
         ];
     }
 
-    public function bankAccount(): BelongsTo
+    public function externalAccount(): BelongsTo
     {
-        return $this->belongsTo(BankAccount::class);
+        return $this->belongsTo(ExternalAccount::class);
     }
 
     public function currency(): BelongsTo

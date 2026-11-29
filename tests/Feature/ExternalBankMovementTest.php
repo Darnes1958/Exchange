@@ -10,6 +10,8 @@ use App\Enums\ExternalSettlement;
 use App\Enums\UserRole;
 use App\Models\BankAccount;
 use App\Models\BankAccountBalance;
+use App\Models\ExternalAccount;
+use App\Models\ExternalAccountBalance;
 use App\Models\Branch;
 use App\Models\CompanySetting;
 use App\Models\Currency;
@@ -39,10 +41,8 @@ class ExternalBankMovementTest extends TestCase
             'is_active' => true,
         ]);
 
-        $account = BankAccount::query()->create([
-            'bank_name' => 'مصرف خارجي',
-            'account_number' => 'EXT-1',
-            'type' => BankAccountType::Foreign,
+        $account = ExternalAccount::query()->create([
+            'name' => 'تركيا',
             'is_active' => true,
         ]);
 
@@ -54,7 +54,7 @@ class ExternalBankMovementTest extends TestCase
             'purpose' => ExternalBankPurpose::Funds->value,
             'reference' => 'ايداع1',
             'movement_date' => '2026-11-26',
-            'bank_account_id' => $account->id,
+            'external_account_id' => $account->id,
             'currency_id' => $usd->id,
             'amount' => 100,
             'rate' => 6.5,
@@ -65,27 +65,27 @@ class ExternalBankMovementTest extends TestCase
         $this->assertEqualsWithDelta(100, (float) $deposit->amount, 0.001);
         $this->assertEqualsWithDelta(6.5, (float) $deposit->rate, 0.000001);
         $this->assertEqualsWithDelta(650, (float) $deposit->counter_amount, 0.001);
-        $this->assertEqualsWithDelta(100, $this->balance($account->id, $usd->id), 0.001);
+        $this->assertEqualsWithDelta(100, $this->externalBalance($account->id, $usd->id), 0.001);
 
         ExternalBankMovementService::post([
             'direction' => ExternalBankDirection::Withdrawal->value,
             'purpose' => ExternalBankPurpose::Funds->value,
             'reference' => 'سحب2',
-            'bank_account_id' => $account->id,
+            'external_account_id' => $account->id,
             'currency_id' => $usd->id,
             'amount' => 40,
             'rate' => 6.4,
             'external_beneficiary_id' => $beneficiary->id,
         ], null);
 
-        $this->assertEqualsWithDelta(60, $this->balance($account->id, $usd->id), 0.001);
+        $this->assertEqualsWithDelta(60, $this->externalBalance($account->id, $usd->id), 0.001);
 
         try {
             ExternalBankMovementService::post([
                 'direction' => ExternalBankDirection::Withdrawal->value,
                 'purpose' => ExternalBankPurpose::Funds->value,
                 'reference' => 'سحب3',
-                'bank_account_id' => $account->id,
+                'external_account_id' => $account->id,
                 'currency_id' => $usd->id,
                 'amount' => 100,
                 'rate' => 6.4,
@@ -96,7 +96,7 @@ class ExternalBankMovementTest extends TestCase
             $this->assertArrayHasKey('amount', $exception->errors());
         }
 
-        $this->assertEqualsWithDelta(60, $this->balance($account->id, $usd->id), 0.001);
+        $this->assertEqualsWithDelta(60, $this->externalBalance($account->id, $usd->id), 0.001);
     }
 
     public function test_currency_purchase_for_cash_deducts_the_manager_vault(): void
@@ -111,7 +111,7 @@ class ExternalBankMovementTest extends TestCase
             'purpose' => ExternalBankPurpose::Currency->value,
             'settlement' => ExternalSettlement::Cash->value,
             'reference' => 'شراء كاش',
-            'bank_account_id' => $context['external']->id,
+            'external_account_id' => $context['external']->id,
             'currency_id' => $context['usd']->id,
             'amount' => 100,
             'rate' => 6.5,
@@ -122,7 +122,7 @@ class ExternalBankMovementTest extends TestCase
         $this->assertSame($context['vault']->id, $deposit->main_vault_id);
         $this->assertNull($deposit->local_bank_account_id);
         $this->assertEqualsWithDelta(650, (float) $deposit->counter_amount, 0.001);
-        $this->assertEqualsWithDelta(100, $this->balance($context['external']->id, $context['usd']->id), 0.001);
+        $this->assertEqualsWithDelta(100, $this->externalBalance($context['external']->id, $context['usd']->id), 0.001);
         $this->assertEqualsWithDelta(350, $this->vaultLyd($context['vault']->id, $context['lyd']->id), 0.001);
         $this->assertEqualsWithDelta(800, $this->balance($context['local']->id, $context['lyd']->id), 0.001);
     }
@@ -136,7 +136,7 @@ class ExternalBankMovementTest extends TestCase
             'direction' => ExternalBankDirection::Deposit->value,
             'purpose' => ExternalBankPurpose::Funds->value,
             'reference' => 'رصيد',
-            'bank_account_id' => $context['external']->id,
+            'external_account_id' => $context['external']->id,
             'currency_id' => $context['usd']->id,
             'amount' => 40,
             'rate' => 1,
@@ -151,7 +151,7 @@ class ExternalBankMovementTest extends TestCase
             'settlement' => ExternalSettlement::Bank->value,
             'local_bank_account_id' => $context['local']->id,
             'reference' => 'بيع مصرفي',
-            'bank_account_id' => $context['external']->id,
+            'external_account_id' => $context['external']->id,
             'currency_id' => $context['usd']->id,
             'amount' => 40,
             'rate' => 6.4,
@@ -161,7 +161,7 @@ class ExternalBankMovementTest extends TestCase
         $this->assertSame(ExternalSettlement::Bank, $withdrawal->settlement);
         $this->assertSame($context['local']->id, $withdrawal->local_bank_account_id);
         $this->assertNull($withdrawal->main_vault_id);
-        $this->assertEqualsWithDelta(0, $this->balance($context['external']->id, $context['usd']->id), 0.001);
+        $this->assertEqualsWithDelta(0, $this->externalBalance($context['external']->id, $context['usd']->id), 0.001);
         $this->assertEqualsWithDelta(1056, $this->balance($context['local']->id, $context['lyd']->id), 0.001);
         $this->assertEqualsWithDelta(1000, $this->vaultLyd($context['vault']->id, $context['lyd']->id), 0.001);
     }
@@ -185,7 +185,7 @@ class ExternalBankMovementTest extends TestCase
                 'settlement' => ExternalSettlement::Bank->value,
                 'local_bank_account_id' => $context['local']->id,
                 'reference' => 'شراء بلا رصيد',
-                'bank_account_id' => $context['external']->id,
+                'external_account_id' => $context['external']->id,
                 'currency_id' => $context['usd']->id,
                 'amount' => 100,
                 'rate' => 6.5,
@@ -196,15 +196,15 @@ class ExternalBankMovementTest extends TestCase
             $this->assertArrayHasKey('local_bank_account_id', $exception->errors());
         }
 
-        $this->assertNull(BankAccountBalance::query()
-            ->where('bank_account_id', $context['external']->id)
+        $this->assertNull(ExternalAccountBalance::query()
+            ->where('external_account_id', $context['external']->id)
             ->where('currency_id', $context['usd']->id)
             ->value('current_balance'));
         $this->assertEqualsWithDelta(10, $this->balance($context['local']->id, $context['lyd']->id), 0.001);
     }
 
     /**
-     * @return array{manager: User, vault: MainVault, lyd: Currency, usd: Currency, external: BankAccount, local: BankAccount, source: ExternalSource, beneficiary: ExternalBeneficiary}
+     * @return array{manager: User, vault: MainVault, lyd: Currency, usd: Currency, external: ExternalAccount, local: BankAccount, source: ExternalSource, beneficiary: ExternalBeneficiary}
      */
     private function settlementContext(): array
     {
@@ -245,10 +245,8 @@ class ExternalBankMovementTest extends TestCase
             'opening_balance' => 1000,
         ]);
 
-        $external = BankAccount::query()->create([
-            'bank_name' => 'مصرف خارجي',
-            'account_number' => 'EXT-SETTLE',
-            'type' => BankAccountType::Foreign,
+        $external = ExternalAccount::query()->create([
+            'name' => 'تركيا',
             'is_active' => true,
         ]);
 
@@ -294,6 +292,14 @@ class ExternalBankMovementTest extends TestCase
     {
         return (float) BankAccountBalance::query()
             ->where('bank_account_id', $accountId)
+            ->where('currency_id', $currencyId)
+            ->value('current_balance');
+    }
+
+    private function externalBalance(int $accountId, int $currencyId): float
+    {
+        return (float) ExternalAccountBalance::query()
+            ->where('external_account_id', $accountId)
             ->where('currency_id', $currencyId)
             ->value('current_balance');
     }
@@ -367,6 +373,25 @@ class ExternalBankMovementTest extends TestCase
             $table->unique(['main_vault_id', 'currency_id']);
         });
 
+        Schema::create('external_accounts', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->unsignedSmallInteger('sort_order')->default(100);
+            $table->boolean('is_active')->default(true);
+            $table->text('notes')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('external_account_balances', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('external_account_id')->constrained('external_accounts')->cascadeOnDelete();
+            $table->foreignId('currency_id')->constrained('currencies');
+            $table->decimal('opening_balance', 18, 3)->default(0);
+            $table->decimal('current_balance', 18, 3)->default(0);
+            $table->timestamps();
+            $table->unique(['external_account_id', 'currency_id']);
+        });
+
         Schema::create('external_sources', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
@@ -381,7 +406,7 @@ class ExternalBankMovementTest extends TestCase
 
         Schema::create('external_bank_movements', function (Blueprint $table): void {
             $table->id();
-            $table->foreignId('bank_account_id')->constrained('bank_accounts');
+            $table->foreignId('external_account_id')->constrained('external_accounts');
             $table->string('direction', 16);
             $table->string('purpose', 16);
             $table->string('reference', 64);

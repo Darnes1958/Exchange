@@ -19,6 +19,7 @@ use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\VisaBank;
+use App\Models\VisaBankBranch;
 use App\Models\VisaCard;
 use App\Models\VisaCardHolder;
 use App\Models\VisaSupplier;
@@ -43,6 +44,8 @@ class VisaCardTest extends TestCase
     private Currency $usd;
 
     private VisaBank $bank;
+
+    private VisaBankBranch $branch;
 
     private VisaSupplier $supplier;
 
@@ -116,6 +119,12 @@ class VisaCardTest extends TestCase
 
         $this->bank = VisaBank::query()->create([
             'name' => 'مصرف الأمان',
+            'is_active' => true,
+        ]);
+
+        $this->branch = VisaBankBranch::query()->create([
+            'visa_bank_id' => $this->bank->id,
+            'name' => 'طرابلس',
             'is_active' => true,
         ]);
 
@@ -352,6 +361,29 @@ class VisaCardTest extends TestCase
         }
     }
 
+    public function test_branch_must_belong_to_the_selected_bank(): void
+    {
+        $other = VisaBank::query()->create([
+            'name' => 'مصرف آخر',
+            'is_active' => true,
+        ]);
+        $foreign = VisaBankBranch::query()->create([
+            'visa_bank_id' => $other->id,
+            'name' => 'بنغازي',
+        ]);
+
+        try {
+            VisaCardService::purchase($this->payload('4111111111111199', 0, 10, [
+                'visa_bank_branch_id' => $foreign->id,
+            ]), $this->cashier);
+            $this->fail('توقع رفض فرع لا يتبع المصرف.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('visa_bank_branch_id', $exception->errors());
+        }
+
+        $this->assertSame(0, VisaCard::query()->count());
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>
@@ -360,7 +392,7 @@ class VisaCardTest extends TestCase
     {
         return array_merge([
             'visa_bank_id' => $this->bank->id,
-            'bank_branch' => 'طرابلس',
+            'visa_bank_branch_id' => $this->branch->id,
             'account_number' => 'ACC-'.$cardNumber,
             'card_number' => $cardNumber,
             'holder_name' => 'محمد',
@@ -489,6 +521,15 @@ class VisaCardTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('visa_bank_branches', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('visa_bank_id')->constrained('visa_banks')->cascadeOnDelete();
+            $table->string('name');
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+            $table->unique(['visa_bank_id', 'name']);
+        });
+
         Schema::create('visa_suppliers', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
@@ -511,7 +552,7 @@ class VisaCardTest extends TestCase
             $table->id();
             $table->string('code', 4)->unique();
             $table->foreignId('visa_bank_id')->constrained('visa_banks');
-            $table->string('bank_branch');
+            $table->foreignId('visa_bank_branch_id')->constrained('visa_bank_branches');
             $table->string('account_number');
             $table->string('card_number', 16)->unique();
             $table->string('holder_name');

@@ -35,7 +35,7 @@ class ExternalDepositResource extends Resource
 
     protected static string|\UnitEnum|null $navigationGroup = 'المصارف';
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 3;
 
     public static function canEdit(Model $record): bool
     {
@@ -68,7 +68,7 @@ class ExternalDepositResource extends Resource
                     ->formatStateUsing(fn (ExternalBankPurpose|string|null $state): string => $state instanceof ExternalBankPurpose
                         ? $state->label(ExternalBankDirection::Deposit)
                         : (string) $state),
-                TextColumn::make('bankAccount.bank_name')->label('المصرف'),
+                TextColumn::make('externalAccount.name')->label('الحساب الخارجي'),
                 TextColumn::make('currency.code')->label('العملة'),
                 TextColumn::make('amount')->label('المبلغ')->numeric(decimalPlaces: 3),
                 TextColumn::make('rate')->label('السعر المقابل')->numeric(decimalPlaces: 6),

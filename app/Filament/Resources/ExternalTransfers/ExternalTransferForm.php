@@ -7,7 +7,9 @@ use App\Enums\IncomingCommission;
 use App\Enums\InternalTransferDirection;
 use App\Enums\InternalTransferSettlement;
 use App\Enums\OutgoingCommission;
+use App\Filament\Forms\CountrySelect;
 use App\Filament\Forms\TextInput;
+use App\Models\Country;
 use App\Models\BankAccount;
 use App\Models\Currency;
 use App\Models\ExternalOffice;
@@ -48,8 +50,12 @@ class ExternalTransferForm
                 ->columnSpanFull(),
             Select::make('external_office_id')
                 ->label('المكتب الخارجي')
-                ->relationship('office', 'name', fn (Builder $query): Builder => $query->orderBy('name'))
-                ->getOptionLabelFromRecordUsing(fn (ExternalOffice $office): string => $office->name.' — '.$office->balancesSummary())
+                ->relationship('office', 'name', fn (Builder $query): Builder => $query->with('country')->orderBy('name'))
+                ->getOptionLabelFromRecordUsing(function (ExternalOffice $office): string {
+                    $country = $office->country instanceof Country ? $office->country->label() : '';
+
+                    return trim($office->name.' '.$country).' — '.$office->balancesSummary();
+                })
                 ->searchable()
                 ->preload()
                 ->live()
@@ -60,6 +66,7 @@ class ExternalTransferForm
                         ->label('اسم المكتب')
                         ->required()
                         ->maxLength(255),
+                    CountrySelect::make(),
                 ])
                 ->createOptionAction(fn (Action $action): Action => $action
                     ->label('مكتب جديد')

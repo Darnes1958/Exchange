@@ -45,7 +45,7 @@ class InternalTransferForm
             Select::make('transfer_office_id')
                 ->label('المكتب')
                 ->relationship('office', 'name', fn (Builder $query): Builder => $query->orderBy('name'))
-                ->getOptionLabelFromRecordUsing(fn (TransferOffice $office): string => $office->name.' — '.number_format((float) $office->balance, 3, '.', ''))
+                ->getOptionLabelFromRecordUsing(fn (TransferOffice $office): string => trim($office->name.($office->city ? ' — '.$office->city : '')).' — '.number_format((float) $office->balance, 3, '.', ''))
                 ->searchable()
                 ->preload()
                 ->live()
@@ -54,6 +54,10 @@ class InternalTransferForm
                 ->manageOptionForm(fn (): array => [
                     TextInput::make('name')
                         ->label('اسم المكتب')
+                        ->required()
+                        ->maxLength(255),
+                    TextInput::make('city')
+                        ->label('المدينة')
                         ->required()
                         ->maxLength(255),
                 ])

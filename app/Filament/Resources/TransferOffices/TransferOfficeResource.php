@@ -60,6 +60,10 @@ class TransferOfficeResource extends Resource
                 ->label('اسم المكتب')
                 ->required()
                 ->maxLength(255),
+            TextInput::make('city')
+                ->label('المدينة')
+                ->required()
+                ->maxLength(255),
             TextInput::make('balance')
                 ->label('الرصيد')
                 ->numeric()
@@ -75,6 +79,7 @@ class TransferOfficeResource extends Resource
         return $table
             ->columns([
                 TextColumn::make('name')->label('المكتب')->searchable(),
+                TextColumn::make('city')->label('المدينة')->searchable(),
                 TextColumn::make('balance')->label('الرصيد')->numeric(decimalPlaces: 3),
             ])
             ->defaultSort('name')

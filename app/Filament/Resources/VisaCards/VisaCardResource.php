@@ -85,6 +85,7 @@ class VisaCardResource extends Resource
             ->columns([
                 TextColumn::make('code')->label('الكود')->searchable(),
                 TextColumn::make('bank.name')->label('المصرف')->searchable(),
+                TextColumn::make('branch.name')->label('الفرع')->searchable(),
                 TextColumn::make('card_number')
                     ->label('البطاقة')
                     ->searchable()
