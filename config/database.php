@@ -3,6 +3,35 @@
 use Illuminate\Support\Str;
 use Pdo\Mysql;
 
+if (! function_exists('sqlsrvPdoOptions')) {
+    /**
+     * @return array{odbc?: bool, odbc_datasource_name?: string}
+     */
+    function sqlsrvPdoOptions(string $database): array
+    {
+        if (in_array('sqlsrv', PDO::getAvailableDrivers(), true) || ! in_array('odbc', PDO::getAvailableDrivers(), true)) {
+            return [];
+        }
+
+        $host = env('DB_HOST', '127.0.0.1');
+        $port = env('DB_PORT', '1433');
+        $encrypt = filter_var(env('DB_ENCRYPT', 'yes'), FILTER_VALIDATE_BOOLEAN) ? 'yes' : 'no';
+        $trust = filter_var(env('DB_TRUST_SERVER_CERTIFICATE', 'false'), FILTER_VALIDATE_BOOLEAN) ? 'yes' : 'no';
+
+        return [
+            'odbc' => true,
+            'odbc_datasource_name' => sprintf(
+                'Driver={ODBC Driver 18 for SQL Server};Server=%s,%s;Database=%s;Trusted_Connection=yes;Encrypt=%s;TrustServerCertificate=%s',
+                $host,
+                $port,
+                $database,
+                $encrypt,
+                $trust,
+            ),
+        ];
+    }
+}
+
 return [
 
     /*
@@ -112,6 +141,7 @@ return [
             'prefix_indexes' => true,
             'encrypt' => env('DB_ENCRYPT', 'yes'),
             'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
+            ...sqlsrvPdoOptions((string) env('DB_DATABASE', 'Exchange')),
         ],
 
         'testEXC' => [
@@ -127,6 +157,7 @@ return [
             'prefix_indexes' => true,
             'encrypt' => env('DB_ENCRYPT', 'yes'),
             'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
+            ...sqlsrvPdoOptions('testEXC'),
         ],
 
     ],

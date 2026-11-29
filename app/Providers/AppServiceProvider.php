@@ -2,9 +2,11 @@
 
 namespace App\Providers;
 
+use App\Database\SqlServerOdbcConnection;
 use Carbon\CarbonImmutable;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Tables\Table;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
@@ -18,7 +20,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        Connection::resolverFor('sqlsrv', function ($connection, $database, $prefix, $config) {
+            return new SqlServerOdbcConnection($connection, $database, $prefix, $config);
+        });
     }
 
     /**

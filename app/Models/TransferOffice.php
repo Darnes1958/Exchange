@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TransferOffice extends CompanyModel
@@ -10,6 +11,15 @@ class TransferOffice extends CompanyModel
         'name',
         'balance',
     ];
+
+    protected static function booted(): void
+    {
+        static::deleting(function (TransferOffice $office): void {
+            if ($office->transfers()->exists()) {
+                throw new AuthorizationException('لا يمكن إلغاء مكتب له حوالات.');
+            }
+        });
+    }
 
     protected function casts(): array
     {

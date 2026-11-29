@@ -14,6 +14,7 @@ class ViewCustomer extends ViewRecord
     {
         return [
             EditAction::make(),
+            CustomerResource::cancelAction(),
         ];
     }
 }

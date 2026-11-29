@@ -23,8 +23,12 @@ class Customer extends CompanyModel
         });
 
         static::deleting(function (Customer $customer): void {
-            if ($customer->is_general) {
-                throw new AuthorizationException('لا يمكن حذف الزبون العام.');
+            if ($customer->is_general || (int) $customer->id === 1) {
+                throw new AuthorizationException('لا يمكن إلغاء الزبون العام.');
+            }
+
+            if ($customer->hasTransactions()) {
+                throw new AuthorizationException('لا يمكن إلغاء زبون له معاملات.');
             }
         });
     }
@@ -39,5 +43,15 @@ class Customer extends CompanyModel
     public function vouchers(): HasMany
     {
         return $this->hasMany(Voucher::class);
+    }
+
+    public function exchangeDeals(): HasMany
+    {
+        return $this->hasMany(ExchangeDeal::class);
+    }
+
+    public function hasTransactions(): bool
+    {
+        return $this->exchangeDeals()->exists() || $this->vouchers()->exists();
     }
 }

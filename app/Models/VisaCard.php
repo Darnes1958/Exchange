@@ -1,0 +1,122 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\VisaCardStage;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class VisaCard extends CompanyModel
+{
+    protected $fillable = [
+        'code',
+        'visa_bank_id',
+        'bank_branch',
+        'account_number',
+        'card_number',
+        'holder_name',
+        'holder_identity',
+        'holder_phone',
+        'national_id',
+        'visa_supplier_id',
+        'purchase_usd_balance',
+        'usd_balance',
+        'purchase_price',
+        'total_cost',
+        'stage',
+        'work_day_id',
+        'cashier_vault_id',
+        'user_id',
+        'user_name',
+        'sold_to',
+        'sale_price',
+        'profit',
+        'sold_at',
+        'withdraw_amount',
+        'withdraw_commission',
+        'withdraw_net',
+        'usd_unit_cost',
+        'withdrawn_at',
+        'notes',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'stage' => VisaCardStage::class,
+            'purchase_usd_balance' => 'decimal:3',
+            'usd_balance' => 'decimal:3',
+            'purchase_price' => 'decimal:3',
+            'total_cost' => 'decimal:3',
+            'sale_price' => 'decimal:3',
+            'profit' => 'decimal:3',
+            'sold_at' => 'datetime',
+            'withdraw_amount' => 'decimal:3',
+            'withdraw_commission' => 'decimal:3',
+            'withdraw_net' => 'decimal:3',
+            'usd_unit_cost' => 'decimal:6',
+            'withdrawn_at' => 'datetime',
+        ];
+    }
+
+    public function bank(): BelongsTo
+    {
+        return $this->belongsTo(VisaBank::class, 'visa_bank_id');
+    }
+
+    public function supplier(): BelongsTo
+    {
+        return $this->belongsTo(VisaSupplier::class, 'visa_supplier_id');
+    }
+
+    public function events(): HasMany
+    {
+        return $this->hasMany(VisaCardEvent::class);
+    }
+
+    public function workDay(): BelongsTo
+    {
+        return $this->belongsTo(WorkDay::class);
+    }
+
+    public function cashierVault(): BelongsTo
+    {
+        return $this->belongsTo(CashierVault::class);
+    }
+
+    public function maskedNumber(): string
+    {
+        $number = preg_replace('/\D+/', '', (string) $this->card_number) ?? '';
+
+        if (strlen($number) !== 16) {
+            return (string) $this->card_number;
+        }
+
+        return substr($number, 0, 4).' **** **** '.substr($number, -4);
+    }
+
+    public function canMatch(): bool
+    {
+        return $this->stage === VisaCardStage::New;
+    }
+
+    public function canReserve(): bool
+    {
+        return $this->stage === VisaCardStage::Matching;
+    }
+
+    public function canDeposit(): bool
+    {
+        return $this->stage === VisaCardStage::Reserved;
+    }
+
+    public function canSell(): bool
+    {
+        return $this->stage instanceof VisaCardStage && $this->stage->isOpen();
+    }
+
+    public function canWithdraw(): bool
+    {
+        return $this->canSell() && (float) $this->usd_balance > 0;
+    }
+}

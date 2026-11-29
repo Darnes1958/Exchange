@@ -2,13 +2,14 @@
 
 namespace App\Filament\Resources\Customers;
 
-use App\Filament\Concerns\ExceptCashiers;
+use App\Filament\Concerns\ShowsInCashierDataLists;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\Customers\Pages\CreateCustomer;
 use App\Filament\Resources\Customers\Pages\EditCustomer;
 use App\Filament\Resources\Customers\Pages\ListCustomers;
 use App\Filament\Resources\Customers\Pages\ViewCustomer;
 use App\Models\Customer;
+use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Textarea;
@@ -20,7 +21,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class CustomerResource extends Resource
 {
-    use ExceptCashiers;
+    use ShowsInCashierDataLists;
 
     protected static ?string $model = Customer::class;
 
@@ -36,6 +37,8 @@ class CustomerResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
+    protected static ?int $cashierNavigationSort = 1;
+
     public static function canEdit(Model $record): bool
     {
         return ! ($record instanceof Customer && $record->is_general);
@@ -43,7 +46,20 @@ class CustomerResource extends Resource
 
     public static function canDelete(Model $record): bool
     {
-        return ! ($record instanceof Customer && $record->is_general);
+        return $record instanceof Customer
+            && (int) $record->id !== 1
+            && ! $record->is_general
+            && ! $record->hasTransactions();
+    }
+
+    public static function cancelAction(): DeleteAction
+    {
+        return DeleteAction::make()
+            ->label('إلغاء')
+            ->requiresConfirmation()
+            ->modalHeading('إلغاء الزبون')
+            ->modalDescription('لا يمكن إلغاء الزبون العام أو من له معاملات.')
+            ->modalSubmitActionLabel('إلغاء');
     }
 
     /**
@@ -87,6 +103,7 @@ class CustomerResource extends Resource
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),
+                static::cancelAction(),
             ]);
     }
 
