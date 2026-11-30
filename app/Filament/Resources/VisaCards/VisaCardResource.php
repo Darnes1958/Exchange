@@ -2,16 +2,15 @@
 
 namespace App\Filament\Resources\VisaCards;
 
-use App\Enums\BankAccountType;
 use App\Enums\UserRole;
 use App\Enums\VisaCardSettlement;
 use App\Enums\VisaCardStage;
+use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\VisaCards\Pages\CreateVisaCard;
 use App\Filament\Resources\VisaCards\Pages\ListVisaCards;
 use App\Filament\Resources\VisaCards\Pages\ViewVisaCard;
 use App\Filament\Resources\VisaCards\RelationManagers\VisaCardEventsRelationManager;
-use App\Models\BankAccount;
 use App\Models\User;
 use App\Models\VisaCard;
 use App\Models\WorkDay;
@@ -21,7 +20,6 @@ use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Radio;
-use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
@@ -52,7 +50,7 @@ class VisaCardResource extends Resource
     {
         $user = Auth::user();
 
-        return $user instanceof User && $user->role === UserRole::Cashier;
+        return $user instanceof User && $user->role === UserRole::Cashier && ! \App\Support\OpeningPhase::active();
     }
 
     public static function canEdit(Model $record): bool
@@ -175,14 +173,10 @@ class VisaCardResource extends Resource
                     ->inline()
                     ->live()
                     ->required(),
-                Select::make('bank_account_id')
-                    ->label('المصرف')
-                    ->options(fn (): array => static::localBanks())
-                    ->searchable()
-                    ->preload()
-                    ->native(false)
-                    ->visible(fn (Get $get): bool => $get('settlement') === VisaCardSettlement::Bank->value)
-                    ->required(fn (Get $get): bool => $get('settlement') === VisaCardSettlement::Bank->value),
+                ...LocalBankAccountSelect::make(
+                    'bank_account_id',
+                    fn (Get $get): bool => $get('settlement') === VisaCardSettlement::Bank->value,
+                ),
                 TextInput::make('usd_amount')
                     ->label('القيمة المعبأة بالدولار')
                     ->numeric()
@@ -217,14 +211,10 @@ class VisaCardResource extends Resource
                     ->inline()
                     ->live()
                     ->required(),
-                Select::make('bank_account_id')
-                    ->label('المصرف')
-                    ->options(fn (): array => static::localBanks())
-                    ->searchable()
-                    ->preload()
-                    ->native(false)
-                    ->visible(fn (Get $get): bool => $get('settlement') === VisaCardSettlement::Bank->value)
-                    ->required(fn (Get $get): bool => $get('settlement') === VisaCardSettlement::Bank->value),
+                ...LocalBankAccountSelect::make(
+                    'bank_account_id',
+                    fn (Get $get): bool => $get('settlement') === VisaCardSettlement::Bank->value,
+                ),
                 Placeholder::make('cost_hint')
                     ->label('التكلفة الحالية')
                     ->content(fn (VisaCard $record): string => number_format((float) $record->total_cost, 3, '.', ',')),
@@ -282,20 +272,6 @@ class VisaCardResource extends Resource
                 ->required()
                 ->extraInputAttributes(['data-number-decimals' => '3']),
         ];
-    }
-
-    /**
-     * @return array<int|string, string>
-     */
-    private static function localBanks(): array
-    {
-        return BankAccount::query()
-            ->where('type', BankAccountType::Local->value)
-            ->where('is_active', true)
-            ->orderBy('bank_name')
-            ->get()
-            ->mapWithKeys(fn (BankAccount $account): array => [$account->id => $account->label()])
-            ->all();
     }
 
     /**

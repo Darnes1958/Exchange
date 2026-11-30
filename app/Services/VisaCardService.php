@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\BankAccountType;
 use App\Enums\UserRole;
 use App\Enums\VisaCardEventType;
 use App\Enums\VisaCardSettlement;
@@ -23,6 +22,7 @@ use App\Models\VisaCardEvent;
 use App\Models\VisaCardHolder;
 use App\Models\VisaSupplier;
 use App\Models\WorkDay;
+use App\Support\OpeningPhase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -34,6 +34,8 @@ class VisaCardService
      */
     public static function purchase(array $data, ?User $user): VisaCard
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new VisaCard)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($data, $user): VisaCard {
@@ -128,6 +130,8 @@ class VisaCardService
      */
     public static function deposit(VisaCard $card, array $data, ?User $user): VisaCard
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new VisaCard)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($card, $data, $user): VisaCard {
@@ -186,6 +190,8 @@ class VisaCardService
      */
     public static function sell(VisaCard $card, array $data, ?User $user): VisaCard
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new VisaCard)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($card, $data, $user): VisaCard {
@@ -242,6 +248,8 @@ class VisaCardService
      */
     public static function withdraw(VisaCard $card, array $data, ?User $user): VisaCard
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new VisaCard)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($card, $data, $user): VisaCard {
@@ -309,6 +317,8 @@ class VisaCardService
         bool $amountRequired,
         bool $allowBank,
     ): VisaCard {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new VisaCard)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($card, $user, $from, $to, $type, $data, $amountRequired, $allowBank): VisaCard {
@@ -545,15 +555,7 @@ class VisaCardService
 
     private static function localBank(mixed $id): BankAccount
     {
-        $bank = BankAccount::query()->lockForUpdate()->find($id);
-
-        if (! $bank instanceof BankAccount || ! $bank->is_active || $bank->type !== BankAccountType::Local) {
-            throw ValidationException::withMessages([
-                'bank_account_id' => 'اختر مصرفاً محلياً نشطاً.',
-            ]);
-        }
-
-        return $bank;
+        return BankAccount::assertUsableLocal($id, 'bank_account_id', 'اختر مصرفاً محلياً نشطاً.');
     }
 
     private static function payLyd(CashierVault $vault, string $amount, VisaCardSettlement $settlement, ?BankAccount $bank, bool $add, string $errorKey): void

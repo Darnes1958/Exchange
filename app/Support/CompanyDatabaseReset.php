@@ -322,11 +322,17 @@ class CompanyDatabaseReset
         $now = now();
         $db = DB::connection($connection);
 
-        $db->table('company_settings')->insert([
+        $settings = [
             'branch_mode' => 'single',
             'created_at' => $now,
             'updated_at' => $now,
-        ]);
+        ];
+
+        if (Schema::connection($connection)->hasColumn('company_settings', 'opening_phase')) {
+            $settings['opening_phase'] = true;
+        }
+
+        $db->table('company_settings')->insert($settings);
 
         $branchId = $db->table('branches')->insertGetId([
             'name' => 'الفرع الرئيسي',

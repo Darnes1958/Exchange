@@ -2,8 +2,8 @@
 
 namespace App\Models;
 
+use App\Support\OpeningPhase;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
 class ExternalAccountBalance extends CompanyModel
@@ -12,7 +12,10 @@ class ExternalAccountBalance extends CompanyModel
         'external_account_id',
         'currency_id',
         'opening_balance',
+        'cost_price',
     ];
+
+    public bool $recalculatingCostPrice = false;
 
     protected static function booted(): void
     {
@@ -21,6 +24,7 @@ class ExternalAccountBalance extends CompanyModel
 
             if (! static::actorCanAdjustCarriedBalance()) {
                 $balance->opening_balance = 0;
+                $balance->cost_price = null;
             }
 
             $balance->current_balance = $balance->opening_balance ?? 0;
@@ -31,19 +35,51 @@ class ExternalAccountBalance extends CompanyModel
                 static::assertCurrency($balance);
             }
 
-            if (! $balance->isDirty('opening_balance')) {
-                return;
+            if ($balance->isDirty('opening_balance') && ! static::actorCanAdjustCarriedBalance()) {
+                $balance->opening_balance = $balance->getOriginal('opening_balance');
             }
 
-            if (! static::actorCanAdjustCarriedBalance()) {
-                $balance->opening_balance = $balance->getOriginal('opening_balance');
+            $openingChanged = static::openingBalanceChanged($balance);
 
+            if ($balance->isDirty('cost_price')) {
+                static::guardCostPrice($balance, $openingChanged);
+            }
+
+            if (! $openingChanged) {
                 return;
             }
 
             $movements = (float) $balance->getOriginal('current_balance') - (float) $balance->getOriginal('opening_balance');
             $balance->current_balance = number_format((float) $balance->opening_balance + $movements, 3, '.', '');
         });
+    }
+
+    protected static function guardCostPrice(ExternalAccountBalance $balance, bool $openingChanged): void
+    {
+        if ($balance->recalculatingCostPrice) {
+            $balance->recalculatingCostPrice = false;
+
+            return;
+        }
+
+        if ($openingChanged && static::actorCanAdjustCarriedBalance()) {
+            if (blank($balance->cost_price) && filled($balance->getOriginal('cost_price'))) {
+                $balance->cost_price = $balance->getOriginal('cost_price');
+            }
+
+            return;
+        }
+
+        $balance->cost_price = $balance->getOriginal('cost_price');
+    }
+
+    protected static function openingBalanceChanged(ExternalAccountBalance $balance): bool
+    {
+        if (! $balance->isDirty('opening_balance')) {
+            return false;
+        }
+
+        return round((float) $balance->opening_balance, 3) !== round((float) $balance->getOriginal('opening_balance'), 3);
     }
 
     protected static function assertCurrency(ExternalAccountBalance $balance): void
@@ -71,13 +107,7 @@ class ExternalAccountBalance extends CompanyModel
 
     protected static function actorCanAdjustCarriedBalance(): bool
     {
-        $user = Auth::user();
-
-        if (! $user instanceof User) {
-            return true;
-        }
-
-        return $user->canAdjustCarriedBalance();
+        return OpeningPhase::canEditOpeningBalances();
     }
 
     protected function casts(): array
@@ -85,6 +115,7 @@ class ExternalAccountBalance extends CompanyModel
         return [
             'opening_balance' => 'decimal:3',
             'current_balance' => 'decimal:3',
+            'cost_price' => 'decimal:6',
         ];
     }
 

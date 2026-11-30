@@ -12,7 +12,8 @@ use App\Filament\Resources\ExternalAccounts\Pages\ViewExternalAccount;
 use App\Models\Country;
 use App\Models\Currency;
 use App\Models\ExternalAccount;
-use App\Models\User;
+use App\Models\ExternalAccountBalance;
+use App\Support\OpeningPhase;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Repeater;
@@ -21,6 +22,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -44,7 +46,7 @@ class ExternalAccountResource extends Resource
 
     protected static string|\UnitEnum|null $navigationGroup = 'المصارف';
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 3;
 
     public static function canDelete(Model $record): bool
     {
@@ -72,7 +74,7 @@ class ExternalAccountResource extends Resource
                 ->columnSpanFull(),
             Repeater::make('balances')
                 ->label('أرصدة العملات')
-                ->helperText('الرصيد الحالي ناتج الرصيد المنقول وحركات الإيداع والسحب، ولا يُعدَّل يدوياً. الحساب الخارجي بالعملات الأجنبية فقط.')
+                ->helperText('الرصيد الحالي ناتج الرصيد المنقول وحركات الإيداع والسحب، ولا يُعدَّل يدوياً. الرصيد المنقول وسعر التكلفة يُعدَّلان في مرحلة الرصيد الإفتتاحي فقط، ثم يُقفلان على الجميع. الحساب الخارجي بالعملات الأجنبية فقط.')
                 ->relationship()
                 ->addActionLabel('إضافة عملة')
                 ->deletable(fn (): bool => static::canAdjustCarriedBalance())
@@ -82,6 +84,7 @@ class ExternalAccountResource extends Resource
                     TableColumn::make('العملة')->markAsRequired(),
                     TableColumn::make('الرصيد المنقول'),
                     TableColumn::make('الرصيد الحالي'),
+                    TableColumn::make('سعر التكلفة'),
                 ])
                 ->components([
                     Select::make('currency_id')
@@ -105,6 +108,7 @@ class ExternalAccountResource extends Resource
                         ->numeric()
                         ->minValue(0)
                         ->default(0)
+                        ->live(onBlur: true)
                         ->disabled(fn (string $operation): bool => $operation === 'view' || ! static::canAdjustCarriedBalance())
                         ->dehydrated(fn (string $operation): bool => $operation !== 'view' && static::canAdjustCarriedBalance())
                         ->required(fn (string $operation): bool => $operation !== 'view' && static::canAdjustCarriedBalance()),
@@ -115,6 +119,15 @@ class ExternalAccountResource extends Resource
                         ->disabled()
                         ->dehydrated(false)
                         ->default(0),
+                    TextInput::make('cost_price')
+                        ->label('سعر التكلفة')
+                        ->hiddenLabel()
+                        ->numeric()
+                        ->minValue(0)
+                        ->step(0.000001)
+                        ->disabled(fn (string $operation, Get $get, mixed $record): bool => static::costPriceIsLocked($operation, $get, $record))
+                        ->dehydrated(fn (string $operation, Get $get, mixed $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record))
+                        ->required(fn (string $operation, Get $get, mixed $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record)),
                 ]),
         ]);
     }
@@ -140,9 +153,28 @@ class ExternalAccountResource extends Resource
 
     protected static function canAdjustCarriedBalance(): bool
     {
-        $user = auth()->user();
+        return OpeningPhase::canEditOpeningBalances();
+    }
 
-        return $user instanceof User && $user->canAdjustCarriedBalance();
+    protected static function costPriceIsLocked(string $operation, Get $get, mixed $record): bool
+    {
+        if ($operation === 'view' || ! static::canAdjustCarriedBalance()) {
+            return true;
+        }
+
+        $balanceId = $record instanceof ExternalAccountBalance ? $record->getKey() : $get('id');
+
+        if (blank($balanceId)) {
+            return false;
+        }
+
+        $stored = ExternalAccountBalance::query()->whereKey($balanceId)->first(['opening_balance']);
+
+        if (! $stored instanceof ExternalAccountBalance) {
+            return false;
+        }
+
+        return round((float) $get('opening_balance'), 3) === round((float) $stored->opening_balance, 3);
     }
 
     public static function getPages(): array

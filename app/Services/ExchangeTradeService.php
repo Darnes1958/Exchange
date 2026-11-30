@@ -19,6 +19,7 @@ use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\WorkDay;
+use App\Support\OpeningPhase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -29,6 +30,8 @@ class ExchangeTradeService
      */
     public static function trade(array $data, ?User $user): ExchangeDeal
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExchangeDeal)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($data, $user): ExchangeDeal {
@@ -177,6 +180,8 @@ class ExchangeTradeService
      */
     public static function updateSale(ExchangeDeal $deal, array $data, ?User $user): ExchangeDeal
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExchangeDeal)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($deal, $data, $user): ExchangeDeal {
@@ -228,6 +233,8 @@ class ExchangeTradeService
 
     public static function cancelSale(ExchangeDeal $deal, ?User $user): ExchangeDeal
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExchangeDeal)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($deal, $user): ExchangeDeal {
@@ -352,15 +359,9 @@ class ExchangeTradeService
             return null;
         }
 
-        $bankAccountId = (int) ($data['bank_account_id'] ?? 0);
+        $account = BankAccount::assertUsableLocal($data['bank_account_id'] ?? null, 'bank_account_id', 'حدد الحساب المصرفي.');
 
-        if ($bankAccountId === 0 || ! BankAccount::query()->whereKey($bankAccountId)->where('is_active', true)->exists()) {
-            throw ValidationException::withMessages([
-                'bank_account_id' => 'حدد الحساب المصرفي.',
-            ]);
-        }
-
-        return $bankAccountId;
+        return $account->id;
     }
 
     private static function lydCurrency(): Currency

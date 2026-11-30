@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use App\Enums\BankAccountType;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Validation\ValidationException;
 
 class BankAccount extends CompanyModel
 {
     protected $fillable = [
-        'bank_name',
+        'local_bank_branch_id',
         'account_number',
         'type',
         'is_active',
@@ -20,6 +21,20 @@ class BankAccount extends CompanyModel
     {
         static::creating(function (BankAccount $account): void {
             $account->type = BankAccountType::Local;
+        });
+
+        static::saving(function (BankAccount $account): void {
+            $account->account_number = trim((string) $account->account_number);
+
+            $branch = filled($account->local_bank_branch_id)
+                ? LocalBankBranch::query()->find($account->local_bank_branch_id)
+                : null;
+
+            if (! $branch instanceof LocalBankBranch) {
+                throw ValidationException::withMessages([
+                    'local_bank_branch_id' => 'حدد فرع المصرف.',
+                ]);
+            }
         });
 
         static::updating(function (BankAccount $account): void {
@@ -68,13 +83,38 @@ class BankAccount extends CompanyModel
         return $this->hasMany(BankAccountBalance::class);
     }
 
+    public function bankBranch(): BelongsTo
+    {
+        return $this->belongsTo(LocalBankBranch::class, 'local_bank_branch_id');
+    }
+
+    public static function assertUsableLocal(mixed $id, string $field, string $message): self
+    {
+        $account = static::query()->lockForUpdate()->find($id);
+        $branch = $account instanceof self ? $account->bankBranch : null;
+        $bank = $branch instanceof LocalBankBranch ? $branch->bank : null;
+
+        if (! $account instanceof self
+            || ! $account->is_active
+            || $account->type !== BankAccountType::Local
+            || ! $branch instanceof LocalBankBranch
+            || ! $branch->is_active
+            || ! $bank instanceof LocalBank
+            || ! $bank->is_active) {
+            throw ValidationException::withMessages([
+                $field => $message,
+            ]);
+        }
+
+        return $account;
+    }
+
     public function label(): string
     {
-        $type = $this->type instanceof BankAccountType
-            ? $this->type->label()
-            : (string) $this->type;
+        $bank = $this->bankBranch?->bank?->name;
+        $branch = $this->bankBranch?->name;
 
-        return $this->bank_name.' — '.$this->account_number.' ('.$type.')';
+        return trim(implode(' — ', array_filter([$bank, $branch, $this->account_number], fn (mixed $part): bool => filled($part))));
     }
 
     public function allowsCurrency(Currency $currency): bool

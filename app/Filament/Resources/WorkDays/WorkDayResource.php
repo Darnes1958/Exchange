@@ -84,7 +84,7 @@ class WorkDayResource extends Resource
         return Action::make('openDay')
             ->label('افتتاح العمل اليومي')
             ->icon('heroicon-o-lock-open')
-            ->visible(fn (): bool => ! WorkDay::query()->where('status', WorkDayStatus::Open)->exists())
+            ->visible(fn (): bool => ! \App\Support\OpeningPhase::active() && ! WorkDay::query()->where('status', WorkDayStatus::Open)->exists())
             ->requiresConfirmation()
             ->modalHeading('افتتاح العمل اليومي')
             ->modalDescription('لا يُفتتح يوم جديد إذا كان هناك عمل يوم سابق لم يُقفل.')

@@ -13,7 +13,7 @@ use App\Models\CompanySetting;
 use App\Models\Currency;
 use App\Models\MainVault;
 use App\Models\MainVaultBalance;
-use App\Models\User;
+use App\Support\OpeningPhase;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Repeater;
@@ -80,7 +80,7 @@ class MainVaultResource extends Resource
                 ->columnSpanFull(),
             Repeater::make('balances')
                 ->label('أرصدة العملات')
-                ->helperText('الرصيد الحالي ناتج الرصيد المنقول وحركات الإيداع والسحب، ولا يُعدَّل يدوياً. الرصيد المنقول يعدّله المبرمج فقط، بطلب من مدير الشركة. سعر التكلفة يُفتح عند إدخال العملة وعند تعديل الرصيد المنقول، وتكلفة الدينار الليبي 1.')
+                ->helperText('الرصيد الحالي ناتج الرصيد المنقول وحركات الإيداع والسحب، ولا يُعدَّل يدوياً. الرصيد المنقول وسعر التكلفة يُعدَّلان في مرحلة الرصيد الإفتتاحي فقط، ثم يُقفلان على الجميع. تكلفة الدينار الليبي 1.')
                 ->relationship()
                 ->addActionLabel('إضافة عملة')
                 ->deletable(fn (): bool => static::canAdjustCarriedBalance())
@@ -166,9 +166,7 @@ class MainVaultResource extends Resource
 
     protected static function canAdjustCarriedBalance(): bool
     {
-        $user = auth()->user();
-
-        return $user instanceof User && $user->canAdjustCarriedBalance();
+        return OpeningPhase::canEditOpeningBalances();
     }
 
     protected static function currencyIsLyd(mixed $currencyId): bool

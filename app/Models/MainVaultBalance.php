@@ -2,8 +2,8 @@
 
 namespace App\Models;
 
+use App\Support\OpeningPhase;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Auth;
 
 class MainVaultBalance extends CompanyModel
 {
@@ -133,13 +133,7 @@ class MainVaultBalance extends CompanyModel
 
     protected static function actorCanAdjustCarriedBalance(): bool
     {
-        $user = Auth::user();
-
-        if (! $user instanceof User) {
-            return true;
-        }
-
-        return $user->canAdjustCarriedBalance();
+        return OpeningPhase::canEditOpeningBalances();
     }
 
     protected function casts(): array

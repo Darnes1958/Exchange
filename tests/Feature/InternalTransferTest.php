@@ -13,6 +13,8 @@ use App\Enums\UserRole;
 use App\Enums\WorkDayStatus;
 use App\Models\BankAccount;
 use App\Models\BankAccountBalance;
+use App\Models\LocalBank;
+use App\Models\LocalBankBranch;
 use App\Models\Branch;
 use App\Models\CashierVault;
 use App\Models\CashierVaultBalance;
@@ -92,8 +94,17 @@ class InternalTransferTest extends TestCase
             'balance' => 0,
         ]);
 
+        $localBank = LocalBank::query()->create([
+            'name' => 'مصرف محلي',
+            'is_active' => true,
+        ]);
+        $localBranch = LocalBankBranch::query()->create([
+            'local_bank_id' => $localBank->id,
+            'name' => 'الفرع الرئيسي',
+            'is_active' => true,
+        ]);
         $this->bank = BankAccount::query()->create([
-            'bank_name' => 'مصرف محلي',
+            'local_bank_branch_id' => $localBranch->id,
             'account_number' => 'LOC-1',
             'type' => BankAccountType::Local,
             'is_active' => true,
@@ -326,9 +337,24 @@ class InternalTransferTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('local_banks', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name')->unique();
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+        });
+
+        Schema::create('local_bank_branches', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('local_bank_id')->constrained('local_banks')->cascadeOnDelete();
+            $table->string('name');
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+        });
+
         Schema::create('bank_accounts', function (Blueprint $table): void {
             $table->id();
-            $table->string('bank_name');
+            $table->foreignId('local_bank_branch_id')->constrained('local_bank_branches');
             $table->string('account_number')->unique();
             $table->string('type', 16);
             $table->boolean('is_active')->default(true);
@@ -348,7 +374,10 @@ class InternalTransferTest extends TestCase
         Schema::create('transfer_offices', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
+            $table->string('city')->nullable();
+            $table->decimal('opening_balance', 18, 3)->default(0);
             $table->decimal('balance', 18, 3)->default(0);
+            $table->decimal('cost_price', 18, 6)->nullable();
             $table->timestamps();
         });
 

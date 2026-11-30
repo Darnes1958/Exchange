@@ -40,6 +40,11 @@ class Customer extends CompanyModel
         ];
     }
 
+    public function balances(): HasMany
+    {
+        return $this->hasMany(CustomerBalance::class);
+    }
+
     public function vouchers(): HasMany
     {
         return $this->hasMany(Voucher::class);

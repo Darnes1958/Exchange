@@ -2,12 +2,11 @@
 
 namespace App\Filament\Resources\ExternalBankMovements;
 
-use App\Enums\BankAccountType;
 use App\Enums\ExternalBankDirection;
 use App\Enums\ExternalBankPurpose;
 use App\Enums\ExternalSettlement;
+use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
-use App\Models\BankAccount;
 use App\Models\Currency;
 use App\Models\ExternalAccount;
 use App\Models\User;
@@ -64,29 +63,11 @@ class ExternalBankMovementForm
                         return (string) (collect($exception->errors())->flatten()->first() ?? 'لا توجد خزينة رئيسية تابعة للمدير.');
                     }
                 }),
-            Select::make('local_bank_account_id')
-                ->label('المصرف المحلي')
-                ->options(fn (): array => BankAccount::query()
-                    ->where('type', BankAccountType::Local->value)
-                    ->where('is_active', true)
-                    ->orderBy('bank_name')
-                    ->get()
-                    ->mapWithKeys(fn (BankAccount $account): array => [$account->id => $account->label()])
-                    ->all())
-                ->default(fn (): mixed => BankAccount::query()
-                    ->where('type', BankAccountType::Local->value)
-                    ->where('is_active', true)
-                    ->orderBy('id')
-                    ->value('id'))
-                ->searchable()
-                ->preload()
-                ->native(false)
-                ->required(fn (Get $get): bool => $get('purpose') === ExternalBankPurpose::Currency->value
-                    && $get('settlement') === ExternalSettlement::Bank->value)
-                ->visible(fn (Get $get): bool => $get('purpose') === ExternalBankPurpose::Currency->value
-                    && $get('settlement') === ExternalSettlement::Bank->value)
-                ->dehydrated(fn (Get $get): bool => $get('purpose') === ExternalBankPurpose::Currency->value
-                    && $get('settlement') === ExternalSettlement::Bank->value),
+            ...LocalBankAccountSelect::make(
+                'local_bank_account_id',
+                fn (Get $get): bool => $get('purpose') === ExternalBankPurpose::Currency->value
+                    && $get('settlement') === ExternalSettlement::Bank->value,
+            ),
             Select::make('external_account_id')
                 ->label('الحساب الخارجي')
                 ->options(fn (): array => ExternalAccount::query()

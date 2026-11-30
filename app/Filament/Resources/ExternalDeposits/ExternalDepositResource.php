@@ -47,6 +47,11 @@ class ExternalDepositResource extends Resource
         return false;
     }
 
+    public static function canCreate(): bool
+    {
+        return ! \App\Support\OpeningPhase::active() && parent::canCreate();
+    }
+
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()->where('direction', ExternalBankDirection::Deposit->value);
@@ -79,7 +84,10 @@ class ExternalDepositResource extends Resource
                         ? $state->label()
                         : (ExternalSettlement::tryFrom((string) $state)?->label() ?? '')),
                 TextColumn::make('mainVault.name')->label('الخزينة'),
-                TextColumn::make('localBank.bank_name')->label('المصرف المحلي'),
+                TextColumn::make('localBank.account_number')
+                    ->label('المصرف المحلي')
+                    ->placeholder('—')
+                    ->formatStateUsing(fn ($state, $record): string => $record->localBank?->label() ?? '—'),
                 TextColumn::make('source.name')->label('المصدر'),
             ])
             ->defaultSort('id', 'desc')

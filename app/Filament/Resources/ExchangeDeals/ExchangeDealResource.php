@@ -6,6 +6,7 @@ use App\Enums\DealPayment;
 use App\Enums\DealStatus;
 use App\Enums\TradeSide;
 use App\Enums\UserRole;
+use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\Customers\CustomerResource;
 use App\Filament\Resources\ExchangeDeals\Pages\CreateExchangeDeal;
@@ -13,7 +14,6 @@ use App\Filament\Resources\ExchangeDeals\Pages\EditExchangeDeal;
 use App\Filament\Resources\ExchangeDeals\Pages\ListExchangeDeals;
 use App\Filament\Resources\ExchangeDeals\Pages\ViewExchangeDeal;
 use App\Filament\Resources\ExchangeDeals\RelationManagers\ExchangeDealLogsRelationManager;
-use App\Models\BankAccount;
 use App\Models\CashierVault;
 use App\Models\Currency;
 use App\Models\Customer;
@@ -63,7 +63,7 @@ class ExchangeDealResource extends Resource
     {
         $user = Auth::user();
 
-        return $user instanceof User && $user->role === UserRole::Cashier;
+        return $user instanceof User && $user->role === UserRole::Cashier && ! \App\Support\OpeningPhase::active();
     }
 
     public static function canEdit(Model $record): bool
@@ -146,6 +146,8 @@ class ExchangeDealResource extends Resource
                     ->disabled(fn (string $operation): bool => $operation === 'edit')
                     ->afterStateUpdated(function (Get $get, Set $set): void {
                         if ((string) $get('type') !== TradeSide::Sell->value) {
+                            $set('local_bank_id', null);
+                            $set('local_bank_branch_id', null);
                             $set('bank_account_id', null);
                         }
 
@@ -160,6 +162,8 @@ class ExchangeDealResource extends Resource
                     ->required()
                     ->afterStateUpdated(function (Get $get, Set $set): void {
                         if ((string) $get('payment') !== DealPayment::Check->value) {
+                            $set('local_bank_id', null);
+                            $set('local_bank_branch_id', null);
                             $set('bank_account_id', null);
                         }
 
@@ -185,34 +189,24 @@ class ExchangeDealResource extends Resource
                             ->label('تعديل الزبون')
                             ->modalHeading('تعديل الزبون')
                             ->modalSubmitActionLabel('حفظ')),
-                    Select::make('bank_account_id')
-                        ->label('الحساب المصرفي')
-                        ->options(fn (): array => BankAccount::query()
-                            ->where('is_active', true)
-                            ->orderBy('bank_name')
-                            ->get()
-                            ->mapWithKeys(fn (BankAccount $account): array => [
-                                $account->id => $account->label(),
-                            ])
-                            ->all())
-                        ->searchable()
-                        ->preload()
-                        ->visible(fn (Get $get): bool => (string) $get('type') === TradeSide::Sell->value && (string) $get('payment') === DealPayment::Check->value)
-                        ->required(fn (Get $get): bool => (string) $get('type') === TradeSide::Sell->value && (string) $get('payment') === DealPayment::Check->value)
-                        ->dehydrated(fn (Get $get): bool => (string) $get('type') === TradeSide::Sell->value && (string) $get('payment') === DealPayment::Check->value)
-                        ->disabled(fn (string $operation): bool => $operation === 'view')
-                        ->afterStateUpdatedJs(<<<'JS'
-                            setTimeout(() => {
-                                const quantity = document.querySelector('[data-initial-focus]');
-                                if (! (quantity instanceof HTMLElement) || quantity.disabled) {
-                                    return;
-                                }
-                                quantity.focus();
-                                if (typeof quantity.select === 'function') {
-                                    quantity.select();
-                                }
-                            }, 50);
-                        JS),
+                    ...LocalBankAccountSelect::make(
+                        'bank_account_id',
+                        fn (Get $get): bool => (string) $get('type') === TradeSide::Sell->value && (string) $get('payment') === DealPayment::Check->value,
+                        fn (Select $select): Select => $select
+                            ->disabled(fn (string $operation): bool => $operation === 'view')
+                            ->afterStateUpdatedJs(<<<'JS'
+                                setTimeout(() => {
+                                    const quantity = document.querySelector('[data-initial-focus]');
+                                    if (! (quantity instanceof HTMLElement) || quantity.disabled) {
+                                        return;
+                                    }
+                                    quantity.focus();
+                                    if (typeof quantity.select === 'function') {
+                                        quantity.select();
+                                    }
+                                }, 50);
+                            JS),
+                    ),
                 ]),
             Grid::make(3)
                 ->columnSpanFull()
@@ -290,7 +284,10 @@ class ExchangeDealResource extends Resource
                     ->label('الدفع')
                     ->formatStateUsing(fn (DealPayment|string|null $state): string => $state instanceof DealPayment ? $state->label() : (string) $state),
                 TextColumn::make('customer.name')->label('الزبون'),
-                TextColumn::make('bankAccount.bank_name')->label('الحساب')->placeholder('—'),
+                TextColumn::make('bankAccount.account_number')
+                    ->label('الحساب')
+                    ->placeholder('—')
+                    ->formatStateUsing(fn (?string $state, ExchangeDeal $record): string => $record->bankAccount?->label() ?? '—'),
                 TextColumn::make('currency.code')->label('العملة'),
                 TextColumn::make('quantity')->label('الكمية')->numeric(decimalPlaces: 3),
                 TextColumn::make('rate')->label('السعر')->numeric(decimalPlaces: 3),

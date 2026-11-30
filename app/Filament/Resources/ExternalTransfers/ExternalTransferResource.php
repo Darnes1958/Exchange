@@ -56,6 +56,11 @@ class ExternalTransferResource extends Resource
         return false;
     }
 
+    public static function canCreate(): bool
+    {
+        return ! \App\Support\OpeningPhase::active() && parent::canCreate();
+    }
+
     public static function canRevise(ExternalTransfer $transfer): bool
     {
         $user = Auth::user();

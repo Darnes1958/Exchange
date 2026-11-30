@@ -11,7 +11,9 @@ use App\Filament\Resources\BankAccounts\Pages\ListBankAccounts;
 use App\Filament\Resources\BankAccounts\Pages\ViewBankAccount;
 use App\Models\BankAccount;
 use App\Models\Currency;
-use App\Models\User;
+use App\Models\LocalBank;
+use App\Models\LocalBankBranch;
+use App\Support\OpeningPhase;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Repeater;
@@ -20,6 +22,8 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -42,20 +46,65 @@ class BankAccountResource extends Resource
 
     protected static string|\UnitEnum|null $navigationGroup = 'المصارف';
 
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = 2;
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->where('type', BankAccountType::Local->value);
+        return parent::getEloquentQuery()
+            ->where('type', BankAccountType::Local->value)
+            ->with('bankBranch.bank');
     }
 
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
-            TextInput::make('bank_name')
-                ->label('اسم المصرف')
+            Select::make('local_bank_id')
+                ->label('المصرف')
+                ->options(fn (): array => LocalBank::query()
+                    ->where('is_active', true)
+                    ->orderBy('name')
+                    ->pluck('name', 'id')
+                    ->all())
+                ->dehydrated(false)
+                ->live()
+                ->searchable()
+                ->preload()
+                ->native(false)
                 ->required()
-                ->maxLength(255),
+                ->afterStateHydrated(function (Set $set, ?BankAccount $record): void {
+                    if ($record?->bankBranch instanceof LocalBankBranch) {
+                        $set('local_bank_id', $record->bankBranch->local_bank_id);
+                    }
+                })
+                ->afterStateUpdated(fn (Set $set) => $set('local_bank_branch_id', null))
+                ->helperText('يُنشأ المصرف أولاً، ثم تُضاف فروعه من شاشة التعديل.'),
+            Select::make('local_bank_branch_id')
+                ->label('الفرع')
+                ->options(function (Get $get, ?BankAccount $record): array {
+                    $bankId = $get('local_bank_id') ?: $record?->bankBranch?->local_bank_id;
+
+                    if (blank($bankId)) {
+                        return [];
+                    }
+
+                    return LocalBankBranch::query()
+                        ->where('local_bank_id', $bankId)
+                        ->where(function (Builder $query) use ($record): void {
+                            $query->where('is_active', true);
+
+                            if ($record?->local_bank_branch_id) {
+                                $query->orWhereKey($record->local_bank_branch_id);
+                            }
+                        })
+                        ->orderBy('name')
+                        ->pluck('name', 'id')
+                        ->all();
+                })
+                ->visible(fn (Get $get): bool => filled($get('local_bank_id')))
+                ->searchable()
+                ->required()
+                ->native(false)
+                ->helperText('فروع المصرف المختار فقط.'),
             TextInput::make('account_number')
                 ->label('رقم الحساب')
                 ->required()
@@ -69,7 +118,7 @@ class BankAccountResource extends Resource
                 ->columnSpanFull(),
             Repeater::make('balances')
                 ->label('أرصدة العملات')
-                ->helperText('الرصيد الحالي ناتج الرصيد المنقول وحركات الإيداع والسحب، ولا يُعدَّل يدوياً. الرصيد المنقول يعدّله المبرمج فقط، بطلب من مدير الشركة. المصرف المحلي بالدينار الليبي والدولار الأمريكي.')
+                ->helperText('الحساب يتبع فرع المصرف. الرصيد الحالي ناتج الرصيد المنقول والحركات، ولا يُعدَّل يدوياً. الرصيد المنقول يُعدَّل في مرحلة الرصيد الإفتتاحي فقط، ثم يُقفل على الجميع. العملات: الدينار الليبي والدولار الأمريكي.')
                 ->relationship()
                 ->addActionLabel('إضافة عملة')
                 ->deletable(fn (): bool => static::canAdjustCarriedBalance())
@@ -120,7 +169,8 @@ class BankAccountResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('bank_name')->label('المصرف')->searchable(),
+                TextColumn::make('bankBranch.bank.name')->label('المصرف')->searchable(),
+                TextColumn::make('bankBranch.name')->label('الفرع')->searchable(),
                 TextColumn::make('account_number')->label('رقم الحساب')->searchable(),
                 TextColumn::make('balances_count')->counts('balances')->label('عدد العملات'),
                 IconColumn::make('is_active')->label('نشط')->boolean(),
@@ -133,9 +183,7 @@ class BankAccountResource extends Resource
 
     protected static function canAdjustCarriedBalance(): bool
     {
-        $user = auth()->user();
-
-        return $user instanceof User && $user->canAdjustCarriedBalance();
+        return OpeningPhase::canEditOpeningBalances();
     }
 
     public static function getPages(): array

@@ -8,15 +8,22 @@ use App\Filament\Resources\Customers\Pages\CreateCustomer;
 use App\Filament\Resources\Customers\Pages\EditCustomer;
 use App\Filament\Resources\Customers\Pages\ListCustomers;
 use App\Filament\Resources\Customers\Pages\ViewCustomer;
+use App\Models\Currency;
 use App\Models\Customer;
+use App\Models\CustomerBalance;
+use App\Support\OpeningPhase;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Repeater\TableColumn;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class CustomerResource extends Resource
@@ -84,7 +91,54 @@ class CustomerResource extends Resource
 
     public static function form(Schema $schema): Schema
     {
-        return $schema->components(static::formFields());
+        return $schema->components([
+            ...static::formFields(),
+            Repeater::make('balances')
+                ->label('الأرصدة')
+                ->helperText('الرصيد الحالي ناتج الرصيد المنقول والحركات، ولا يُعدَّل يدوياً. الرصيد المنقول يُعدَّل في مرحلة الرصيد الإفتتاحي فقط، ثم يُقفل على الجميع. الموجب يعني أن الزبون مدين للشركة، والسالب يعني أن الشركة مدينة للزبون.')
+                ->relationship()
+                ->addActionLabel('إضافة عملة')
+                ->deletable(fn (): bool => static::canAdjustCarriedBalance())
+                ->reorderable(false)
+                ->columnSpanFull()
+                ->visible(fn (?Customer $record): bool => ! ($record instanceof Customer && $record->is_general))
+                ->table([
+                    TableColumn::make('العملة')->markAsRequired(),
+                    TableColumn::make('الرصيد المنقول'),
+                    TableColumn::make('الرصيد الحالي'),
+                ])
+                ->components([
+                    Select::make('currency_id')
+                        ->label('العملة')
+                        ->hiddenLabel()
+                        ->allowHtml()
+                        ->options(fn (): array => Currency::query()
+                            ->orderBy('code')
+                            ->get()
+                            ->mapWithKeys(fn (Currency $currency): array => [
+                                $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
+                            ])
+                            ->all())
+                        ->searchable()
+                        ->required()
+                        ->disableOptionsWhenSelectedInSiblingRepeaterItems(),
+                    TextInput::make('opening_balance')
+                        ->label('الرصيد المنقول')
+                        ->hiddenLabel()
+                        ->numeric()
+                        ->default(0)
+                        ->disabled(fn (string $operation): bool => $operation === 'view' || ! static::canAdjustCarriedBalance())
+                        ->dehydrated(fn (string $operation): bool => $operation !== 'view' && static::canAdjustCarriedBalance())
+                        ->required(fn (string $operation): bool => $operation !== 'view' && static::canAdjustCarriedBalance()),
+                    TextInput::make('current_balance')
+                        ->label('الرصيد الحالي')
+                        ->hiddenLabel()
+                        ->numeric()
+                        ->disabled()
+                        ->dehydrated(false)
+                        ->default(0),
+                ]),
+        ]);
     }
 
     public static function table(Table $table): Table
@@ -94,17 +148,34 @@ class CustomerResource extends Resource
                 TextColumn::make('id')->label('الرقم'),
                 TextColumn::make('name')->label('الاسم')->searchable(),
                 TextColumn::make('phone')->label('الهاتف')->searchable(),
+                TextColumn::make('balances_summary')
+                    ->label('الرصيد الحالي')
+                    ->state(function (Customer $record): string {
+                        if ($record->balances->isEmpty()) {
+                            return '—';
+                        }
+
+                        return $record->balances
+                            ->map(fn (CustomerBalance $balance): string => trim(($balance->currency?->code ?? '').' '.number_format((float) $balance->current_balance, 3, '.', '')))
+                            ->implode(' · ');
+                    }),
                 TextColumn::make('is_general')
                     ->label('النوع')
                     ->formatStateUsing(fn (bool $state): string => $state ? 'عام — سداد كامل' : 'معاملات'),
                 TextColumn::make('notes')->label('ملاحظات')->limit(40),
             ])
             ->defaultSort('id')
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with('balances.currency'))
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),
                 static::cancelAction(),
             ]);
+    }
+
+    protected static function canAdjustCarriedBalance(): bool
+    {
+        return OpeningPhase::canEditOpeningBalances();
     }
 
     public static function getPages(): array

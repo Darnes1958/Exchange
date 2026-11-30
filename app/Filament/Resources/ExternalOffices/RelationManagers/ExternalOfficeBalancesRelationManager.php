@@ -23,7 +23,9 @@ class ExternalOfficeBalancesRelationManager extends RelationManager
             ->columns([
                 TextColumn::make('currency.code')->label('العملة'),
                 TextColumn::make('currency.name')->label('الاسم'),
-                TextColumn::make('balance')->label('الرصيد')->numeric(decimalPlaces: 3),
+                TextColumn::make('opening_balance')->label('الرصيد المنقول')->numeric(decimalPlaces: 3),
+                TextColumn::make('balance')->label('الرصيد الحالي')->numeric(decimalPlaces: 3),
+                TextColumn::make('cost_price')->label('سعر التكلفة')->numeric(decimalPlaces: 6),
             ])
             ->defaultSort('id')
             ->headerActions([])

@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\BankAccountType;
 use App\Enums\ExternalBankDirection;
 use App\Enums\ExternalBankPurpose;
 use App\Enums\ExternalSettlement;
@@ -19,6 +18,7 @@ use App\Models\ExternalSource;
 use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
+use App\Support\OpeningPhase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -29,6 +29,8 @@ class ExternalBankMovementService
      */
     public static function post(array $data, ?User $user): ExternalBankMovement
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExternalBankMovement)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($data, $user): ExternalBankMovement {
@@ -109,13 +111,11 @@ class ExternalBankMovementService
                 }
 
                 if ($settlement === ExternalSettlement::Bank) {
-                    $localBank = BankAccount::query()->lockForUpdate()->find($data['local_bank_account_id'] ?? null);
-
-                    if (! $localBank instanceof BankAccount || ! $localBank->is_active || $localBank->type !== BankAccountType::Local) {
-                        throw ValidationException::withMessages([
-                            'local_bank_account_id' => 'اختر مصرفاً محلياً نشطاً.',
-                        ]);
-                    }
+                    $localBank = BankAccount::assertUsableLocal(
+                        $data['local_bank_account_id'] ?? null,
+                        'local_bank_account_id',
+                        'اختر مصرفاً محلياً نشطاً.',
+                    );
                 } else {
                     $vault = self::managerVault($user);
                 }

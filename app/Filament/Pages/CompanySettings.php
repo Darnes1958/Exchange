@@ -8,7 +8,9 @@ use App\Filament\Forms\TextInput;
 use App\Models\Branch;
 use App\Models\CompanySetting;
 use App\Models\User;
+use App\Support\OpeningPhase;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -62,6 +64,18 @@ class CompanySettings extends Page
                 ->livewireSubmitHandler('save')
                 ->footer([
                     Actions::make([
+                        Action::make('closeOpeningPhase')
+                            ->label('إنهاء مرحلة الرصيد الإفتتاحي')
+                            ->color('danger')
+                            ->visible(fn (): bool => OpeningPhase::active() && static::canCloseOpeningPhase())
+                            ->requiresConfirmation()
+                            ->modalHeading('إنهاء مرحلة الرصيد الإفتتاحي')
+                            ->modalDescription('بعد الإنهاء تبدأ عمليات المنظومة، ويُقفل الرصيد المنقول وتكلفته على كل المستخدمين.')
+                            ->modalSubmitActionLabel('إنهاء المرحلة')
+                            ->action(function (): void {
+                                OpeningPhase::close(auth()->user() instanceof User ? auth()->user() : null);
+                                Notification::make()->title('انتهت مرحلة الرصيد الإفتتاحي وبدأ العمل')->success()->send();
+                            }),
                         Action::make('save')
                             ->label('حفظ')
                             ->submit('save')
@@ -79,6 +93,19 @@ class CompanySettings extends Page
     public function form(Schema $schema): Schema
     {
         return $schema->components([
+            Placeholder::make('opening_phase_notice')
+                ->label('مرحلة الرصيد الإفتتاحي')
+                ->content(function (): string {
+                    $user = auth()->user();
+
+                    if ($user instanceof User && $user->role === UserRole::SupperAdmin) {
+                        return 'المنظومة متوقفة عن العمليات حتى تكتمل الأرصدة السابقة ويطابقها مستخدمو الشركة. بعد الإنهاء من الزر أدناه تبدأ العمليات، ولا يُعدَّل الرصيد المنقول ولا تكلفته.';
+                    }
+
+                    return 'المنظومة متوقفة عن العمليات حتى تكتمل الأرصدة السابقة ويطابقها مستخدمو الشركة. إنهاء المرحلة من صلاحية المدير العام فقط.';
+                })
+                ->visible(fn (): bool => OpeningPhase::active())
+                ->columnSpanFull(),
             Select::make('branch_mode')
                 ->label('فروع الشركة')
                 ->options(BranchMode::options())
@@ -124,5 +151,12 @@ class CompanySettings extends Page
         $user = auth()->user();
 
         return $user instanceof User && $user->canManageCompanySettings();
+    }
+
+    public static function canCloseOpeningPhase(): bool
+    {
+        $user = auth()->user();
+
+        return $user instanceof User && $user->role === UserRole::SupperAdmin;
     }
 }

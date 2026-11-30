@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Enums\BankAccountType;
+use App\Support\OpeningPhase;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
 class BankAccountBalance extends CompanyModel
@@ -76,13 +76,7 @@ class BankAccountBalance extends CompanyModel
 
     protected static function actorCanAdjustCarriedBalance(): bool
     {
-        $user = Auth::user();
-
-        if (! $user instanceof User) {
-            return true;
-        }
-
-        return $user->canAdjustCarriedBalance();
+        return OpeningPhase::canEditOpeningBalances();
     }
 
     protected function casts(): array

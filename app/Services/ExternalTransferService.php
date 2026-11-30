@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\BankAccountType;
 use App\Enums\IncomingCommission;
 use App\Enums\InternalTransferDirection;
 use App\Enums\InternalTransferSettlement;
@@ -20,6 +19,7 @@ use App\Models\ExternalOfficeBalance;
 use App\Models\ExternalTransfer;
 use App\Models\User;
 use App\Models\WorkDay;
+use App\Support\OpeningPhase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -30,6 +30,8 @@ class ExternalTransferService
      */
     public static function post(array $data, ?User $user): ExternalTransfer
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExternalTransfer)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($data, $user): ExternalTransfer {
@@ -94,6 +96,8 @@ class ExternalTransferService
      */
     public static function update(ExternalTransfer $transfer, array $data, ?User $user): ExternalTransfer
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExternalTransfer)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($transfer, $data, $user): ExternalTransfer {
@@ -140,6 +144,8 @@ class ExternalTransferService
 
     public static function cancel(ExternalTransfer $transfer, ?User $user): ExternalTransfer
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExternalTransfer)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($transfer, $user): ExternalTransfer {
@@ -154,6 +160,8 @@ class ExternalTransferService
 
     public static function receive(ExternalTransfer $transfer, ?User $user): ExternalTransfer
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new ExternalTransfer)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($transfer, $user): ExternalTransfer {
@@ -412,15 +420,7 @@ class ExternalTransferService
 
     private static function localBank(mixed $id): BankAccount
     {
-        $bank = BankAccount::query()->lockForUpdate()->find($id);
-
-        if (! $bank instanceof BankAccount || ! $bank->is_active || $bank->type !== BankAccountType::Local) {
-            throw ValidationException::withMessages([
-                'bank_account_id' => 'اختر مصرفاً محلياً نشطاً.',
-            ]);
-        }
-
-        return $bank;
+        return BankAccount::assertUsableLocal($id, 'bank_account_id', 'اختر مصرفاً محلياً نشطاً.');
     }
 
     /**

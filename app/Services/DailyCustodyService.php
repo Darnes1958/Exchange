@@ -13,6 +13,7 @@ use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\WorkDay;
+use App\Support\OpeningPhase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -20,6 +21,8 @@ class DailyCustodyService
 {
     public static function open(?User $user): WorkDay
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new WorkDay)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($user): WorkDay {
@@ -43,6 +46,8 @@ class DailyCustodyService
 
     public static function close(?User $user): WorkDay
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new WorkDay)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($user): WorkDay {
@@ -89,6 +94,8 @@ class DailyCustodyService
      */
     public static function handOver(array $data, array $lines, ?User $user): CustodyHandover
     {
+        OpeningPhase::assertOperationsAllowed();
+
         $connection = (new CustodyHandover)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($data, $lines, $user): CustodyHandover {

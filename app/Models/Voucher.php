@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\VoucherType;
+use App\Support\OpeningPhase;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Voucher extends CompanyModel
@@ -33,5 +34,12 @@ class Voucher extends CompanyModel
     public function currency(): BelongsTo
     {
         return $this->belongsTo(Currency::class);
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (): void {
+            OpeningPhase::assertOperationsAllowed();
+        });
     }
 }

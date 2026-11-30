@@ -46,7 +46,7 @@ class CustodyHandoverResource extends Resource
 
     public static function canCreate(): bool
     {
-        return WorkDay::current() instanceof WorkDay;
+        return ! \App\Support\OpeningPhase::active() && WorkDay::current() instanceof WorkDay;
     }
 
     public static function canEdit(Model $record): bool

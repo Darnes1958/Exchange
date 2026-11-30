@@ -2,13 +2,12 @@
 
 namespace App\Filament\Resources\InternalTransfers;
 
-use App\Enums\BankAccountType;
 use App\Enums\IncomingCommission;
 use App\Enums\InternalTransferDirection;
 use App\Enums\InternalTransferSettlement;
 use App\Enums\OutgoingCommission;
+use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
-use App\Models\BankAccount;
 use App\Models\TransferOffice;
 use App\Services\InternalTransferService;
 use Filament\Actions\Action;
@@ -129,21 +128,10 @@ class InternalTransferForm
                 ->required(fn (Get $get): bool => self::outgoing($get))
                 ->visible(fn (Get $get): bool => self::outgoing($get))
                 ->dehydrated(fn (Get $get): bool => self::outgoing($get)),
-            Select::make('bank_account_id')
-                ->label('المصرف')
-                ->options(fn (): array => BankAccount::query()
-                    ->where('type', BankAccountType::Local->value)
-                    ->where('is_active', true)
-                    ->orderBy('bank_name')
-                    ->get()
-                    ->mapWithKeys(fn (BankAccount $account): array => [$account->id => $account->label()])
-                    ->all())
-                ->searchable()
-                ->preload()
-                ->native(false)
-                ->required(fn (Get $get): bool => self::outgoing($get) && $get('settlement') === InternalTransferSettlement::Bank->value)
-                ->visible(fn (Get $get): bool => self::outgoing($get) && $get('settlement') === InternalTransferSettlement::Bank->value)
-                ->dehydrated(fn (Get $get): bool => self::outgoing($get) && $get('settlement') === InternalTransferSettlement::Bank->value),
+            ...LocalBankAccountSelect::make(
+                'bank_account_id',
+                fn (Get $get): bool => self::outgoing($get) && $get('settlement') === InternalTransferSettlement::Bank->value,
+            ),
             Placeholder::make('transfer_preview')
                 ->label('النتيجة')
                 ->columnSpanFull()

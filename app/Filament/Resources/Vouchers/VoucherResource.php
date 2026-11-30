@@ -43,6 +43,11 @@ class VoucherResource extends Resource
 
     protected static ?int $navigationSort = 2;
 
+    public static function canCreate(): bool
+    {
+        return ! \App\Support\OpeningPhase::active() && parent::canCreate();
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components([

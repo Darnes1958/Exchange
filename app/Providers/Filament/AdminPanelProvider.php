@@ -34,6 +34,7 @@ class AdminPanelProvider extends PanelProvider
             ->login()
             ->brandName('نظام الصرافة')
             ->renderHook(PanelsRenderHook::SCRIPTS_AFTER, fn () => view('filament.enter-navigation'))
+            ->renderHook(PanelsRenderHook::CONTENT_START, fn () => view('filament.opening-phase'))
             ->resourceCreatePageRedirect('index')
             ->colors([
                 'primary' => Color::Amber,
