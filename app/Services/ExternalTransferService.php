@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\DailyMovementKind;
 use App\Enums\IncomingCommission;
 use App\Enums\InternalTransferDirection;
 use App\Enums\InternalTransferSettlement;
@@ -87,6 +88,16 @@ class ExternalTransferService
 
             $transfer->save();
 
+            DailyMovementService::recordCashier(
+                $workDay,
+                $user,
+                $vault,
+                $transfer,
+                DailyMovementKind::ExternalTransfer,
+                'حوالة خارجية '.$direction->label().' — '.$transfer->reference,
+                $transfer->cash_amount,
+            );
+
             return $transfer;
         });
     }
@@ -153,6 +164,7 @@ class ExternalTransferService
             self::applyCash($locked, false);
             $locked->status = InternalTransferStatus::Cancelled;
             $locked->save();
+            self::recordFollowUp($locked, $user, DailyMovementKind::ExternalTransferCancel, 'إلغاء حوالة خارجية صادرة — '.$locked->reference);
 
             return $locked;
         });
@@ -169,6 +181,7 @@ class ExternalTransferService
             self::applyOffice($locked);
             $locked->status = InternalTransferStatus::Received;
             $locked->save();
+            self::recordFollowUp($locked, $user, DailyMovementKind::ExternalTransferReceive, 'استلام حوالة خارجية صادرة — '.$locked->reference);
 
             return $locked;
         });
@@ -293,6 +306,21 @@ class ExternalTransferService
             : 'يُستلم من الزبون '.$cash.' د.ل ويُضاف إلى عهدة الصراف';
 
         return 'المقابل '.$lyd.' د.ل. '.$paid.'. يُسجّل '.$office.' على رصيد المكتب بالعملة عند تأكيد الاستلام. الربح '.$profit.'.';
+    }
+
+    private static function recordFollowUp(ExternalTransfer $transfer, ?User $user, DailyMovementKind $kind, string $title): void
+    {
+        [$user, $workDay, $vault] = self::cashierContext($user);
+
+        DailyMovementService::recordCashier(
+            $workDay,
+            $user,
+            $vault,
+            $transfer,
+            $kind,
+            $title,
+            $transfer->cash_amount,
+        );
     }
 
     /**

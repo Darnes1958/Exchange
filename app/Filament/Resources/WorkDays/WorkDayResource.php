@@ -7,10 +7,12 @@ use App\Filament\Concerns\ExceptCashiers;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\WorkDays\Pages\ListWorkDays;
 use App\Filament\Resources\WorkDays\Pages\ViewWorkDay;
+use App\Filament\Resources\WorkDays\RelationManagers\WorkDayDailyMovementsRelationManager;
 use App\Filament\Resources\WorkDays\RelationManagers\WorkDayHandoversRelationManager;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\DailyCustodyService;
+use App\Support\OpeningPhase;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
@@ -84,7 +86,7 @@ class WorkDayResource extends Resource
         return Action::make('openDay')
             ->label('افتتاح العمل اليومي')
             ->icon('heroicon-o-lock-open')
-            ->visible(fn (): bool => ! \App\Support\OpeningPhase::active() && ! WorkDay::query()->where('status', WorkDayStatus::Open)->exists())
+            ->visible(fn (): bool => ! OpeningPhase::active() && ! WorkDay::query()->where('status', WorkDayStatus::Open)->exists())
             ->requiresConfirmation()
             ->modalHeading('افتتاح العمل اليومي')
             ->modalDescription('لا يُفتتح يوم جديد إذا كان هناك عمل يوم سابق لم يُقفل.')
@@ -126,6 +128,7 @@ class WorkDayResource extends Resource
     public static function getRelations(): array
     {
         return [
+            WorkDayDailyMovementsRelationManager::class,
             WorkDayHandoversRelationManager::class,
         ];
     }

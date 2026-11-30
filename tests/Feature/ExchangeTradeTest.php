@@ -463,5 +463,7 @@ class ExchangeTradeTest extends TestCase
             $table->json('after')->nullable();
             $table->timestamps();
         });
+
+        $this->createDailyMovementTables();
     }
 }

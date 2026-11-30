@@ -3,11 +3,14 @@
 namespace App\Models;
 
 use App\Enums\CustodyMovement;
+use App\Models\Concerns\HasDailyMovements;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CustodyHandover extends CompanyModel
 {
+    use HasDailyMovements;
+
     protected $fillable = [
         'work_day_id',
         'type',

@@ -11,6 +11,7 @@ use App\Filament\Resources\ExternalWithdrawals\Pages\CreateExternalWithdrawal;
 use App\Filament\Resources\ExternalWithdrawals\Pages\ListExternalWithdrawals;
 use App\Filament\Resources\ExternalWithdrawals\Pages\ViewExternalWithdrawal;
 use App\Models\ExternalBankMovement;
+use App\Support\OpeningPhase;
 use Filament\Actions\ViewAction;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -49,12 +50,12 @@ class ExternalWithdrawalResource extends Resource
 
     public static function canCreate(): bool
     {
-        return ! \App\Support\OpeningPhase::active() && parent::canCreate();
+        return ! OpeningPhase::active() && parent::canCreate();
     }
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->where('direction', ExternalBankDirection::Withdrawal->value);
+        return parent::getEloquentQuery()->with('dailyMovement')->where('direction', ExternalBankDirection::Withdrawal->value);
     }
 
     public static function form(Schema $schema): Schema
@@ -66,6 +67,7 @@ class ExternalWithdrawalResource extends Resource
     {
         return $table
             ->columns([
+                TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—')->searchable(),
                 TextColumn::make('reference')->label('الإشاري')->searchable(),
                 TextColumn::make('movement_date')->label('التاريخ')->date('Y-m-d'),
                 TextColumn::make('purpose')

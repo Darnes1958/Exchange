@@ -3,11 +3,14 @@
 namespace App\Models;
 
 use App\Enums\VisaCardStage;
+use App\Models\Concerns\HasDailyMovements;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class VisaCard extends CompanyModel
 {
+    use HasDailyMovements;
+
     protected $fillable = [
         'code',
         'visa_bank_id',

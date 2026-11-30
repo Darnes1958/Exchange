@@ -22,6 +22,7 @@ use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\ExchangeTradeService;
 use App\Support\Numbers;
+use App\Support\OpeningPhase;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -63,7 +64,7 @@ class ExchangeDealResource extends Resource
     {
         $user = Auth::user();
 
-        return $user instanceof User && $user->role === UserRole::Cashier && ! \App\Support\OpeningPhase::active();
+        return $user instanceof User && $user->role === UserRole::Cashier && ! OpeningPhase::active();
     }
 
     public static function canEdit(Model $record): bool
@@ -89,6 +90,8 @@ class ExchangeDealResource extends Resource
     {
         $query = parent::getEloquentQuery();
         $day = WorkDay::current();
+
+        $query->with('dailyMovement');
 
         if (! $day instanceof WorkDay) {
             return $query->whereRaw('0 = 1');
@@ -266,6 +269,7 @@ class ExchangeDealResource extends Resource
     {
         return $table
             ->columns([
+                TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—')->searchable(),
                 TextColumn::make('id')->label('الرقم'),
                 TextColumn::make('created_at')->label('الوقت')->dateTime('Y-m-d H:i'),
                 TextColumn::make('status')

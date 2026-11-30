@@ -5,10 +5,13 @@ namespace App\Models;
 use App\Enums\ExternalBankDirection;
 use App\Enums\ExternalBankPurpose;
 use App\Enums\ExternalSettlement;
+use App\Models\Concerns\HasDailyMovements;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ExternalBankMovement extends CompanyModel
 {
+    use HasDailyMovements;
+
     protected $fillable = [
         'external_account_id',
         'direction',

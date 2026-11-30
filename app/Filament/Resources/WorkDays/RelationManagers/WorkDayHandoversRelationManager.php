@@ -17,6 +17,7 @@ class WorkDayHandoversRelationManager extends RelationManager
     {
         return $table
             ->columns([
+                TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—'),
                 TextColumn::make('id')->label('الرقم'),
                 TextColumn::make('type')
                     ->label('النوع')

@@ -5,11 +5,14 @@ namespace App\Models;
 use App\Enums\DealPayment;
 use App\Enums\DealStatus;
 use App\Enums\TradeSide;
+use App\Models\Concerns\HasDailyMovements;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ExchangeDeal extends CompanyModel
 {
+    use HasDailyMovements;
+
     protected $fillable = [
         'work_day_id',
         'type',

@@ -33,6 +33,11 @@ class WorkDay extends CompanyModel
         return $this->hasMany(CustodyHandover::class);
     }
 
+    public function dailyMovements(): HasMany
+    {
+        return $this->hasMany(DailyMovement::class);
+    }
+
     public static function current(): ?self
     {
         return static::query()

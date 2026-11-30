@@ -15,6 +15,7 @@ use App\Models\InternalTransfer;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\InternalTransferService;
+use App\Support\OpeningPhase;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -24,6 +25,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -58,7 +60,7 @@ class InternalTransferResource extends Resource
 
     public static function canCreate(): bool
     {
-        return ! \App\Support\OpeningPhase::active() && parent::canCreate();
+        return ! OpeningPhase::active() && parent::canCreate();
     }
 
     public static function canRevise(InternalTransfer $transfer): bool
@@ -134,6 +136,11 @@ class InternalTransferResource extends Resource
             });
     }
 
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->with('dailyMovement');
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components(InternalTransferForm::components());
@@ -143,6 +150,7 @@ class InternalTransferResource extends Resource
     {
         return $table
             ->columns([
+                TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—')->searchable(),
                 TextColumn::make('reference')->label('الإشاري')->searchable(),
                 TextColumn::make('office.name')->label('المكتب')->searchable(),
                 TextColumn::make('office.balance')->label('رصيد المكتب')->numeric(decimalPlaces: 3),
@@ -150,7 +158,7 @@ class InternalTransferResource extends Resource
                 TextColumn::make('amount')->label('المبلغ')->numeric(decimalPlaces: 3),
                 TextColumn::make('commission_type')
                     ->label('نوع العمولة')
-                    ->formatStateUsing(fn (string|null $state, InternalTransfer $record): string => $record->commissionLabel()),
+                    ->formatStateUsing(fn (?string $state, InternalTransfer $record): string => $record->commissionLabel()),
                 TextColumn::make('commission')->label('العمولة')->numeric(decimalPlaces: 3),
                 TextColumn::make('cash_amount')->label('النقد')->numeric(decimalPlaces: 3),
                 TextColumn::make('office_amount')->label('على المكتب')->numeric(decimalPlaces: 3),

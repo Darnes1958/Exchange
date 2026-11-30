@@ -8,20 +8,22 @@ use App\Enums\ExternalBankDirection;
 use App\Enums\ExternalBankPurpose;
 use App\Enums\ExternalSettlement;
 use App\Enums\UserRole;
+use App\Enums\WorkDayStatus;
 use App\Models\BankAccount;
 use App\Models\BankAccountBalance;
-use App\Models\LocalBank;
-use App\Models\LocalBankBranch;
-use App\Models\ExternalAccount;
-use App\Models\ExternalAccountBalance;
 use App\Models\Branch;
 use App\Models\CompanySetting;
 use App\Models\Currency;
+use App\Models\ExternalAccount;
+use App\Models\ExternalAccountBalance;
 use App\Models\ExternalBeneficiary;
 use App\Models\ExternalSource;
+use App\Models\LocalBank;
+use App\Models\LocalBankBranch;
 use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
+use App\Models\WorkDay;
 use App\Services\ExternalBankMovementService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -451,5 +453,22 @@ class ExternalBankMovementTest extends TestCase
             $table->string('user_name')->nullable();
             $table->timestamps();
         });
+
+        Schema::create('work_days', function (Blueprint $table): void {
+            $table->id();
+            $table->date('work_date');
+            $table->string('status', 16);
+            $table->dateTime('opened_at');
+            $table->dateTime('closed_at')->nullable();
+            $table->timestamps();
+        });
+
+        $this->createDailyMovementTables();
+
+        WorkDay::query()->create([
+            'work_date' => now()->toDateString(),
+            'status' => WorkDayStatus::Open,
+            'opened_at' => now(),
+        ]);
     }
 }

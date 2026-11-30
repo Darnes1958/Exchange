@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\DailyMovementKind;
 use App\Enums\UserRole;
 use App\Enums\VisaCardEventType;
 use App\Enums\VisaCardSettlement;
@@ -634,6 +635,26 @@ class VisaCardService
         $event->user_id = $user->id;
         $event->user_name = $user->name;
         $event->save();
+
+        $type = $event->type instanceof VisaCardEventType
+            ? $event->type
+            : VisaCardEventType::tryFrom((string) $event->type);
+        $kind = $type instanceof VisaCardEventType
+            ? DailyMovementKind::forVisa($type)
+            : DailyMovementKind::VisaPurchase;
+        $amount = (float) ($event->lyd_amount ?? 0) > 0
+            ? $event->lyd_amount
+            : $event->usd_amount;
+
+        DailyMovementService::recordCashier(
+            $workDay,
+            $user,
+            $vault,
+            $card,
+            $kind,
+            $kind->label().' — '.$card->code,
+            $amount,
+        );
     }
 
     private static function eventDate(mixed $value): string

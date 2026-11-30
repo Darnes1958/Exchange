@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Enums\DailyMovementKind;
 use App\Enums\ExternalBankDirection;
 use App\Enums\ExternalBankPurpose;
 use App\Enums\ExternalSettlement;
+use App\Enums\WorkDayStatus;
 use App\Models\BankAccount;
 use App\Models\BankAccountBalance;
 use App\Models\Branch;
@@ -18,6 +20,7 @@ use App\Models\ExternalSource;
 use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
+use App\Models\WorkDay;
 use App\Support\OpeningPhase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -34,6 +37,14 @@ class ExternalBankMovementService
         $connection = (new ExternalBankMovement)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($data, $user): ExternalBankMovement {
+            $workDay = WorkDay::query()->lockForUpdate()->where('status', WorkDayStatus::Open)->latest('id')->first();
+
+            if (! $workDay instanceof WorkDay) {
+                throw ValidationException::withMessages([
+                    'purpose' => 'لا يمكن تسجيل حركة على الحسابات الخارجية قبل افتتاح العمل اليومي.',
+                ]);
+            }
+
             $direction = $data['direction'] instanceof ExternalBankDirection
                 ? $data['direction']
                 : ExternalBankDirection::tryFrom((string) ($data['direction'] ?? ''));
@@ -162,7 +173,7 @@ class ExternalBankMovementService
                 }
             }
 
-            return ExternalBankMovement::query()->create([
+            $movement = ExternalBankMovement::query()->create([
                 'external_account_id' => $account->id,
                 'direction' => $direction,
                 'purpose' => $purpose,
@@ -180,6 +191,30 @@ class ExternalBankMovementService
                 'user_id' => $user?->id,
                 'user_name' => $user?->name,
             ]);
+
+            if ($user instanceof User) {
+                $kind = $direction === ExternalBankDirection::Deposit
+                    ? DailyMovementKind::ExternalBankDeposit
+                    : DailyMovementKind::ExternalBankWithdrawal;
+                $branchId = $user->branch_id ? (int) $user->branch_id : ($vault?->branch_id ? (int) $vault->branch_id : null);
+
+                if ($branchId === null && CompanySetting::hidesBranchChoice()) {
+                    $branchId = Branch::query()->orderBy('id')->value('id');
+                    $branchId = $branchId ? (int) $branchId : null;
+                }
+
+                DailyMovementService::recordManager(
+                    $workDay,
+                    $user,
+                    $movement,
+                    $kind,
+                    $purpose->label($direction).' — '.$account->name.' / '.$currency->code.' '.$amount,
+                    $amount,
+                    $branchId,
+                );
+            }
+
+            return $movement;
         });
     }
 

@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Models\VisaCard;
 use App\Models\WorkDay;
 use App\Services\VisaCardService;
+use App\Support\OpeningPhase;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
@@ -26,6 +27,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -50,7 +52,7 @@ class VisaCardResource extends Resource
     {
         $user = Auth::user();
 
-        return $user instanceof User && $user->role === UserRole::Cashier && ! \App\Support\OpeningPhase::active();
+        return $user instanceof User && $user->role === UserRole::Cashier && ! OpeningPhase::active();
     }
 
     public static function canEdit(Model $record): bool
@@ -72,6 +74,11 @@ class VisaCardResource extends Resource
             && WorkDay::current() instanceof WorkDay;
     }
 
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->with('dailyMovement');
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components(VisaCardForm::components());
@@ -81,6 +88,7 @@ class VisaCardResource extends Resource
     {
         return $table
             ->columns([
+                TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—')->searchable(),
                 TextColumn::make('code')->label('الكود')->searchable(),
                 TextColumn::make('bank.name')->label('المصرف')->searchable(),
                 TextColumn::make('branch.name')->label('الفرع')->searchable(),

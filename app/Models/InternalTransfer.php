@@ -7,10 +7,13 @@ use App\Enums\InternalTransferDirection;
 use App\Enums\InternalTransferSettlement;
 use App\Enums\InternalTransferStatus;
 use App\Enums\OutgoingCommission;
+use App\Models\Concerns\HasDailyMovements;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class InternalTransfer extends CompanyModel
 {
+    use HasDailyMovements;
+
     protected $fillable = [
         'work_day_id',
         'transfer_office_id',

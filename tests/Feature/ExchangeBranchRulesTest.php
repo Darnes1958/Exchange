@@ -512,5 +512,7 @@ class ExchangeBranchRulesTest extends TestCase
             $table->timestamps();
             $table->unique(['custody_handover_id', 'currency_id']);
         });
+
+        $this->createDailyMovementTables();
     }
 }

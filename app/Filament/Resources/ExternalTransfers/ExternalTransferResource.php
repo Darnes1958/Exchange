@@ -15,6 +15,7 @@ use App\Models\ExternalTransfer;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\ExternalTransferService;
+use App\Support\OpeningPhase;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -24,6 +25,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -58,7 +60,7 @@ class ExternalTransferResource extends Resource
 
     public static function canCreate(): bool
     {
-        return ! \App\Support\OpeningPhase::active() && parent::canCreate();
+        return ! OpeningPhase::active() && parent::canCreate();
     }
 
     public static function canRevise(ExternalTransfer $transfer): bool
@@ -134,6 +136,11 @@ class ExternalTransferResource extends Resource
             });
     }
 
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->with('dailyMovement');
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components(ExternalTransferForm::components());
@@ -143,6 +150,7 @@ class ExternalTransferResource extends Resource
     {
         return $table
             ->columns([
+                TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—')->searchable(),
                 TextColumn::make('reference')->label('الإشاري')->searchable(),
                 TextColumn::make('office.name')->label('المكتب')->searchable(),
                 TextColumn::make('currency.code')->label('العملة'),

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\DailyMovementKind;
 use App\Enums\DealLogAction;
 use App\Enums\DealPayment;
 use App\Enums\DealStatus;
@@ -154,7 +155,7 @@ class ExchangeTradeService
                 self::changeCashierBalance($cashierVault, (int) $currency->id, $quantity, true);
             }
 
-            return ExchangeDeal::query()->create([
+            $deal = ExchangeDeal::query()->create([
                 'work_day_id' => $workDay->id,
                 'type' => $side,
                 'payment' => $payment,
@@ -172,6 +173,18 @@ class ExchangeTradeService
                 'notes' => $data['notes'] ?? null,
                 'status' => DealStatus::Posted,
             ]);
+
+            DailyMovementService::recordCashier(
+                $workDay,
+                $user,
+                $cashierVault,
+                $deal,
+                DailyMovementKind::ExchangeDeal,
+                $side->label().' '.$currency->code.' '.$quantity,
+                $lydAmount,
+            );
+
+            return $deal;
         });
     }
 
@@ -251,6 +264,21 @@ class ExchangeTradeService
             $locked->save();
             $locked->refresh();
             self::writeLog($locked, DealLogAction::Cancel, $user, $before, self::snapshot($locked));
+
+            $workDay = WorkDay::query()->where('status', WorkDayStatus::Open)->latest('id')->first();
+            $currency = Currency::query()->find($locked->currency_id);
+
+            if ($workDay instanceof WorkDay) {
+                DailyMovementService::recordCashier(
+                    $workDay,
+                    $user,
+                    $vault,
+                    $locked,
+                    DailyMovementKind::ExchangeDealCancel,
+                    'إلغاء '.$locked->type->label().' '.($currency?->code ?? '').' '.$locked->quantity,
+                    $locked->lyd_amount,
+                );
+            }
 
             return $locked;
         });

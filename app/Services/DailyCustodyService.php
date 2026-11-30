@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\CustodyMovement;
+use App\Enums\DailyMovementKind;
 use App\Enums\WorkDayStatus;
 use App\Models\CashierVault;
 use App\Models\CashierVaultBalance;
@@ -171,6 +172,8 @@ class DailyCustodyService
                 ]);
             }
 
+            self::recordDailyMovement($workDay, $cashierVault, $handover, $type);
+
             return $handover;
         });
     }
@@ -282,6 +285,36 @@ class DailyCustodyService
 
         $mainBalance->setCurrentBalance(self::add(self::money($mainBalance->current_balance), $amount));
         $mainBalance->save();
+    }
+
+    private static function recordDailyMovement(WorkDay $workDay, CashierVault $cashierVault, CustodyHandover $handover, CustodyMovement $type): void
+    {
+        $cashier = User::query()->find($cashierVault->user_id);
+
+        if (! $cashier instanceof User) {
+            throw ValidationException::withMessages([
+                'cashier_vault_id' => 'لا يوجد صراف مرتبط بهذه العهدة.',
+            ]);
+        }
+
+        $handover->load('lines.currency');
+        $summary = $handover->lines
+            ->map(fn (CustodyHandoverLine $line): string => trim(($line->currency?->code ?? '').' '.$line->amount))
+            ->filter()
+            ->implode('، ');
+
+        $kind = $type === CustodyMovement::Issue
+            ? DailyMovementKind::CustodyIssue
+            : DailyMovementKind::CustodyReturn;
+
+        DailyMovementService::recordCashier(
+            $workDay,
+            $cashier,
+            $cashierVault,
+            $handover,
+            $kind,
+            $kind->label().($summary !== '' ? ' — '.$summary : ''),
+        );
     }
 
     private static function money(mixed $value): string

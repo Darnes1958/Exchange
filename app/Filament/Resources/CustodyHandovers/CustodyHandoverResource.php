@@ -13,6 +13,7 @@ use App\Models\Currency;
 use App\Models\CustodyHandover;
 use App\Models\MainVault;
 use App\Models\WorkDay;
+use App\Support\OpeningPhase;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
@@ -24,6 +25,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class CustodyHandoverResource extends Resource
@@ -44,9 +46,14 @@ class CustodyHandoverResource extends Resource
 
     protected static ?int $navigationSort = 5;
 
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->with('dailyMovement');
+    }
+
     public static function canCreate(): bool
     {
-        return ! \App\Support\OpeningPhase::active() && WorkDay::current() instanceof WorkDay;
+        return ! OpeningPhase::active() && WorkDay::current() instanceof WorkDay;
     }
 
     public static function canEdit(Model $record): bool
@@ -183,6 +190,7 @@ class CustodyHandoverResource extends Resource
     {
         return $table
             ->columns([
+                TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—')->searchable(),
                 TextColumn::make('id')->label('الرقم'),
                 TextColumn::make('workDay.work_date')->label('اليوم')->date('Y-m-d'),
                 TextColumn::make('type')

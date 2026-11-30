@@ -13,13 +13,13 @@ use App\Enums\UserRole;
 use App\Enums\WorkDayStatus;
 use App\Models\BankAccount;
 use App\Models\BankAccountBalance;
-use App\Models\LocalBank;
-use App\Models\LocalBankBranch;
 use App\Models\Branch;
 use App\Models\CashierVault;
 use App\Models\CashierVaultBalance;
 use App\Models\CompanySetting;
 use App\Models\Currency;
+use App\Models\LocalBank;
+use App\Models\LocalBankBranch;
 use App\Models\TransferOffice;
 use App\Models\User;
 use App\Models\WorkDay;
@@ -407,5 +407,7 @@ class InternalTransferTest extends TestCase
             $table->string('user_name')->nullable();
             $table->timestamps();
         });
+
+        $this->createDailyMovementTables();
     }
 }
