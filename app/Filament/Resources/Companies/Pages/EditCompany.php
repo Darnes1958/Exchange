@@ -8,4 +8,9 @@ use Filament\Resources\Pages\EditRecord;
 class EditCompany extends EditRecord
 {
     protected static string $resource = CompanyResource::class;
+
+    public static function canAccess(array $parameters = []): bool
+    {
+        return CompanyResource::canAccess();
+    }
 }

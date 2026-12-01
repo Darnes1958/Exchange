@@ -26,11 +26,7 @@ class CompanySettings extends Page
     {
         $user = auth()->user();
 
-        if ($user instanceof User && $user->role === UserRole::Cashier) {
-            return false;
-        }
-
-        return parent::canAccess();
+        return $user instanceof User && $user->canManageCompanySettings();
     }
 
     protected static ?string $navigationLabel = 'إعدادات الشركة';

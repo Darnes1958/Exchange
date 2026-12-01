@@ -136,7 +136,7 @@ class BankAccountResource extends Resource
                         ->allowHtml()
                         ->options(fn (): array => Currency::query()
                             ->whereIn('code', ['LYD', 'USD'])
-                            ->orderBy('code')
+                            ->orderBy('id')
                             ->get()
                             ->mapWithKeys(fn (Currency $currency): array => [
                                 $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),

@@ -156,4 +156,17 @@ class Currency extends CompanyModel
 
         return '<span style="display:inline-flex;align-items:center;gap:0.5rem;"><img src="'.e($url).'" alt="" width="28" height="20" style="width:28px;height:20px;object-fit:cover;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.12);" /><span>'.$safeLabel.'</span></span>';
     }
+
+    public static function flagMarkup(string $code): string
+    {
+        $code = strtoupper(trim($code));
+        $safeCode = e($code);
+        $url = static::imageUrlForCode($code);
+
+        if ($url === null) {
+            return $safeCode;
+        }
+
+        return '<span style="display:inline-flex;align-items:center;gap:0.35rem;"><img src="'.e($url).'" alt="" width="28" height="20" style="width:28px;height:20px;object-fit:cover;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.12);" /><span>'.$safeCode.'</span></span>';
+    }
 }

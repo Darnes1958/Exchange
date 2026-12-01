@@ -21,6 +21,7 @@ class WorkDayDailyMovementsRelationManager extends RelationManager
         return $table
             ->columns(DailyMovementResource::journalColumns())
             ->modifyQueryUsing(function (Builder $query): Builder {
+                $query = DailyMovementResource::prepareJournalQuery($query);
                 $user = Auth::user();
 
                 if ($user instanceof User && $user->role === UserRole::Admin && filled($user->branch_id)) {

@@ -15,12 +15,16 @@ use App\Models\CompanySetting;
 use App\Models\User;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
 
 class UserResource extends Resource
 {
@@ -40,9 +44,96 @@ class UserResource extends Resource
 
     protected static ?int $navigationSort = 2;
 
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery();
+        $actor = Auth::user();
+
+        if (! $actor instanceof User || blank($actor->company)) {
+            return $query->whereRaw('0 = 1');
+        }
+
+        $query->where('company', $actor->company);
+
+        $hiddenRoles = match ($actor->role) {
+            UserRole::Admin => [UserRole::Prog->value, UserRole::SupperAdmin->value],
+            UserRole::SupperAdmin => [UserRole::Prog->value],
+            UserRole::Prog => [UserRole::SupperAdmin->value],
+            default => [],
+        };
+
+        if ($hiddenRoles !== []) {
+            $query->whereNotIn('role', $hiddenRoles);
+        }
+
+        return $query;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function lockToCurrentCompany(array $data): array
+    {
+        $company = static::currentCompanyConnection();
+
+        if ($company !== null) {
+            $data['company'] = $company;
+        }
+
+        return $data;
+    }
+
+    public static function currentCompanyConnection(): ?string
+    {
+        $user = Auth::user();
+
+        if (! $user instanceof User || blank($user->company)) {
+            return null;
+        }
+
+        return (string) $user->company;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function currentCompanyOptions(): array
+    {
+        $connection = static::currentCompanyConnection();
+
+        if ($connection === null) {
+            return [];
+        }
+
+        $name = Company::query()->where('connection_name', $connection)->value('name');
+
+        return [$connection => filled($name) ? (string) $name : $connection];
+    }
+
+    public static function canResetUserPasswords(): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User
+            && in_array($user->role, [UserRole::Prog, UserRole::SupperAdmin], true);
+    }
+
+    public static function avatarUpload(): FileUpload
+    {
+        return FileUpload::make('avatar')
+            ->label('الصورة الشخصية')
+            ->avatar()
+            ->disk('public')
+            ->directory('avatars')
+            ->visibility('public')
+            ->maxSize(12288);
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
+            static::avatarUpload(),
             TextInput::make('name')
                 ->label('الاسم')
                 ->required()
@@ -58,6 +149,7 @@ class UserResource extends Resource
                 ->password()
                 ->revealable()
                 ->minLength(8)
+                ->visible(fn (string $operation): bool => $operation === 'create' || ($operation === 'edit' && static::canResetUserPasswords()))
                 ->dehydrated(fn (?string $state): bool => filled($state))
                 ->required(fn (string $operation): bool => $operation === 'create'),
             Select::make('role')
@@ -99,11 +191,12 @@ class UserResource extends Resource
                 ->live(),
             Select::make('company')
                 ->label('الشركة')
-                ->options(fn (): array => Company::query()->orderBy('name')->pluck('name', 'connection_name')->all())
+                ->options(fn (): array => static::currentCompanyOptions())
+                ->default(fn (): ?string => static::currentCompanyConnection())
+                ->disabled()
+                ->dehydrated()
                 ->native(false)
-                ->required(function (Get $get): bool {
-                    return static::roleWorksInBranch($get('role'));
-                }),
+                ->required(),
             Select::make('branch_id')
                 ->label('الفرع')
                 ->options(fn (): array => Branch::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
@@ -119,6 +212,11 @@ class UserResource extends Resource
     {
         return $table
             ->columns([
+                ImageColumn::make('avatar')
+                    ->label('الصورة')
+                    ->disk('public')
+                    ->circular()
+                    ->imageHeight(40),
                 TextColumn::make('name')->label('الاسم')->searchable(),
                 TextColumn::make('email')->label('البريد')->searchable(),
                 TextColumn::make('role')

@@ -209,6 +209,119 @@
         });
     }
 
+    function focusQuantityField() {
+        const quantity = document.querySelector('input[data-initial-focus]');
+
+        if (! (quantity instanceof HTMLElement) || quantity.disabled) {
+            return;
+        }
+
+        quantity.focus();
+
+        if (typeof quantity.select === 'function') {
+            quantity.select();
+        }
+    }
+
+    function installQuantityFocusHook() {
+        if (window.__quantityFocusHookInstalled || ! window.Livewire?.hook) {
+            return;
+        }
+
+        window.__quantityFocusHookInstalled = true;
+
+        Livewire.hook('commit', ({ succeed }) => {
+            succeed(() => {
+                const token = window.__focusQuantityToken;
+
+                if (! token) {
+                    return;
+                }
+
+                window.setTimeout(() => {
+                    if (window.__focusQuantityToken !== token) {
+                        return;
+                    }
+
+                    focusQuantityField();
+                    window.__focusQuantityToken = 0;
+                }, 0);
+            });
+        });
+    }
+
+    function requestQuantityFocus() {
+        const token = (window.__focusQuantityToken || 0) + 1;
+        window.__focusQuantityToken = token;
+
+        const attempt = () => {
+            if (window.__focusQuantityToken !== token) {
+                return;
+            }
+
+            focusQuantityField();
+        };
+
+        queueMicrotask(attempt);
+        window.setTimeout(attempt, 0);
+        window.setTimeout(attempt, 40);
+
+        window.setTimeout(() => {
+            if (window.__focusQuantityToken !== token) {
+                return;
+            }
+
+            focusQuantityField();
+        }, 700);
+
+        window.setTimeout(() => {
+            if (window.__focusQuantityToken === token) {
+                window.__focusQuantityToken = 0;
+            }
+        }, 2000);
+    }
+
+    function quantitySelectFromEvent(event) {
+        const target = event.target;
+
+        if (! (target instanceof Element)) {
+            return null;
+        }
+
+        return target.closest('[data-focus-quantity]');
+    }
+
+    document.addEventListener('click', (event) => {
+        const option = event.target instanceof Element ? event.target.closest('[role="option"]') : null;
+
+        if (! option || option.getAttribute('aria-disabled') === 'true' || ! option.closest('[data-focus-quantity]')) {
+            return;
+        }
+
+        requestQuantityFocus();
+    }, true);
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+            return;
+        }
+
+        const select = quantitySelectFromEvent(event);
+
+        if (! select?.querySelector('[aria-expanded="true"]')) {
+            return;
+        }
+
+        if (! event.target.closest('[role="listbox"], .fi-select-input-search-ctn')) {
+            return;
+        }
+
+        requestQuantityFocus();
+    }, true);
+
+    installQuantityFocusHook();
+    document.addEventListener('livewire:init', installQuantityFocusHook);
+
     function focusInitialEntry() {
         window.setTimeout(() => {
             const field = document.querySelector('[data-initial-focus]');

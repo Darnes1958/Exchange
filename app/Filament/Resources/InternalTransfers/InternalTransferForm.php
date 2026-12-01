@@ -6,6 +6,7 @@ use App\Enums\IncomingCommission;
 use App\Enums\InternalTransferDirection;
 use App\Enums\InternalTransferSettlement;
 use App\Enums\OutgoingCommission;
+use App\Filament\Forms\CitySelect;
 use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
 use App\Models\TransferOffice;
@@ -43,8 +44,12 @@ class InternalTransferForm
                 ->columnSpanFull(),
             Select::make('transfer_office_id')
                 ->label('المكتب')
-                ->relationship('office', 'name', fn (Builder $query): Builder => $query->orderBy('name'))
-                ->getOptionLabelFromRecordUsing(fn (TransferOffice $office): string => trim($office->name.($office->city ? ' — '.$office->city : '')).' — '.number_format((float) $office->balance, 3, '.', ''))
+                ->relationship('office', 'name', fn (Builder $query): Builder => $query->with('city')->orderBy('name'))
+                ->getOptionLabelFromRecordUsing(function (TransferOffice $office): string {
+                    $city = $office->city?->name;
+
+                    return trim($office->name.($city ? ' — '.$city : '')).' — '.number_format((float) $office->balance, 3, '.', '');
+                })
                 ->searchable()
                 ->preload()
                 ->live()
@@ -55,10 +60,7 @@ class InternalTransferForm
                         ->label('اسم المكتب')
                         ->required()
                         ->maxLength(255),
-                    TextInput::make('city')
-                        ->label('المدينة')
-                        ->required()
-                        ->maxLength(255),
+                    CitySelect::make(),
                 ])
                 ->createOptionAction(fn (Action $action): Action => $action
                     ->label('مكتب جديد')

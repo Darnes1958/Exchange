@@ -6,6 +6,8 @@ enum DailyMovementKind: string
 {
     case CustodyIssue = 'custody_issue';
     case CustodyReturn = 'custody_return';
+    case VoucherReceipt = 'voucher_receipt';
+    case VoucherPayment = 'voucher_payment';
     case ExchangeDeal = 'exchange_deal';
     case ExchangeDealCancel = 'exchange_deal_cancel';
     case InternalTransfer = 'internal_transfer';
@@ -28,6 +30,8 @@ enum DailyMovementKind: string
         return match ($this) {
             self::CustodyIssue => 'تسليم عهدة',
             self::CustodyReturn => 'إرجاع عهدة',
+            self::VoucherReceipt => 'إيصال قبض',
+            self::VoucherPayment => 'إيصال دفع',
             self::ExchangeDeal => 'صرف عملة',
             self::ExchangeDealCancel => 'إلغاء صرف',
             self::InternalTransfer => 'حوالة داخلية',

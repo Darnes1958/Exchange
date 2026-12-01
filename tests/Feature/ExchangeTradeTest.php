@@ -15,12 +15,15 @@ use App\Models\CashierVaultBalance;
 use App\Models\CompanySetting;
 use App\Models\Currency;
 use App\Models\Customer;
+use App\Models\CustomerBalance;
 use App\Models\ExchangeDeal;
 use App\Models\ExchangeDealLog;
 use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
+use App\Models\Voucher;
 use App\Models\WorkDay;
+use App\Enums\VoucherType;
 use App\Services\ExchangeTradeService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -128,6 +131,32 @@ class ExchangeTradeTest extends TestCase
         $main = $this->mainBalance();
         $this->assertEqualsWithDelta(100, (float) $main->current_balance, 0.001);
         $this->assertEqualsWithDelta(5, (float) $main->cost_price, 0.000001);
+    }
+
+    public function test_sell_currency_list_shows_only_currencies_held_by_the_cashier(): void
+    {
+        $euro = Currency::query()->create([
+            'code' => 'EUR',
+            'name' => 'يورو',
+            'symbol' => '€',
+            'decimal_places' => 2,
+            'is_active' => true,
+        ]);
+
+        $this->putCashierBalance($this->cashierVault, $this->usd, '10.000');
+        $this->putCashierBalance($this->cashierVault, $euro, '0.000');
+        $this->putCashierBalance($this->cashierVault, $this->lyd, '25.000');
+        $this->actingAs($this->cashier);
+
+        $this->assertSame(
+            [$this->usd->id],
+            array_map(intval(...), array_keys(ExchangeDealResource::currencyOptions(TradeSide::Sell->value))),
+        );
+        $this->assertSame($this->usd->id, ExchangeDealResource::defaultSellCurrencyId());
+        $this->assertEqualsCanonicalizing(
+            [$this->usd->id, $euro->id],
+            array_map(intval(...), array_keys(ExchangeDealResource::currencyOptions(TradeSide::Buy->value))),
+        );
     }
 
     public function test_purchase_averages_main_vault_and_today_custody_without_adding_quantity(): void
@@ -272,6 +301,155 @@ class ExchangeTradeTest extends TestCase
 
         WorkDay::query()->update(['status' => WorkDayStatus::Closed]);
         $this->assertSame(0, ExchangeDealResource::getEloquentQuery()->count());
+    }
+
+    public function test_named_customer_can_pay_part_of_a_sale_and_the_receipt_follows_the_deal(): void
+    {
+        $named = new Customer;
+        $named->forceFill([
+            'name' => 'أحمد',
+            'is_general' => false,
+        ])->save();
+
+        $this->putMainBalance(100, '5.000000');
+        $this->putCashierBalance($this->cashierVault, $this->usd, '40.000');
+        $this->putCashierBalance($this->cashierVault, $this->lyd, '100.000');
+        $this->openDay();
+        $this->actingAs($this->cashier);
+
+        try {
+            ExchangeTradeService::trade([
+                'type' => TradeSide::Sell->value,
+                'customer_id' => $this->customer->id,
+                'currency_id' => $this->usd->id,
+                'quantity' => 1,
+                'rate' => 5,
+                'paid_amount' => 1,
+            ], $this->cashier);
+            $this->fail('الزبون العام يجب السداد بالكامل.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('paid_amount', $exception->errors());
+        }
+
+        try {
+            ExchangeTradeService::trade([
+                'type' => TradeSide::Sell->value,
+                'customer_id' => $named->id,
+                'currency_id' => $this->usd->id,
+                'quantity' => 10,
+                'rate' => 5.5,
+                'paid_amount' => 60,
+            ], $this->cashier);
+            $this->fail('المدفوع تجاوز قيمة المباع.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('paid_amount', $exception->errors());
+        }
+
+        $deal = ExchangeTradeService::trade([
+            'type' => TradeSide::Sell->value,
+            'customer_id' => $named->id,
+            'currency_id' => $this->usd->id,
+            'quantity' => 10,
+            'rate' => '5.500',
+            'paid_amount' => 20,
+        ], $this->cashier);
+
+        $this->assertEqualsWithDelta(55, (float) $deal->lyd_amount, 0.001);
+        $this->assertEqualsWithDelta(20, (float) $deal->paid_amount, 0.001);
+        $this->assertEqualsWithDelta(120, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+        $this->assertEqualsWithDelta(30, $this->cashierAmount($this->cashierVault, $this->usd), 0.001);
+
+        $voucher = Voucher::query()->where('exchange_deal_id', $deal->id)->first();
+        $this->assertInstanceOf(Voucher::class, $voucher);
+        $this->assertSame(VoucherType::Receipt, $voucher->type);
+        $this->assertSame($named->id, (int) $voucher->customer_id);
+        $this->assertSame($this->lyd->id, (int) $voucher->currency_id);
+        $this->assertEqualsWithDelta(20, (float) $voucher->amount, 0.001);
+        $this->assertEqualsWithDelta(1, (float) $voucher->rate, 0.000001);
+        $this->assertEqualsWithDelta(20, (float) $voucher->lyd_amount, 0.001);
+        $this->assertEqualsWithDelta(35, $this->customerLydBalance($named), 0.001);
+
+        $deal = ExchangeTradeService::updateSale($deal, [
+            'customer_id' => $named->id,
+            'currency_id' => $this->usd->id,
+            'quantity' => 10,
+            'rate' => '5.500',
+            'paid_amount' => 0,
+        ], $this->cashier);
+
+        $this->assertEqualsWithDelta(0, (float) $deal->paid_amount, 0.001);
+        $this->assertEqualsWithDelta(100, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+        $this->assertSame(0, Voucher::query()->where('exchange_deal_id', $deal->id)->count());
+        $this->assertEqualsWithDelta(55, $this->customerLydBalance($named), 0.001);
+
+        $deal = ExchangeTradeService::updateSale($deal, [
+            'customer_id' => $named->id,
+            'currency_id' => $this->usd->id,
+            'quantity' => 10,
+            'rate' => '5.500',
+            'paid_amount' => 15,
+        ], $this->cashier);
+
+        $this->assertEqualsWithDelta(115, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+        $this->assertEqualsWithDelta(15, (float) Voucher::query()->where('exchange_deal_id', $deal->id)->value('amount'), 0.001);
+        $this->assertEqualsWithDelta(40, $this->customerLydBalance($named), 0.001);
+
+        $deal = ExchangeTradeService::updateSale($deal, [
+            'customer_id' => $named->id,
+            'currency_id' => $this->usd->id,
+            'quantity' => 10,
+            'rate' => 6,
+            'paid_amount' => 15,
+        ], $this->cashier);
+
+        $this->assertEqualsWithDelta(60, (float) $deal->lyd_amount, 0.001);
+        $this->assertEqualsWithDelta(45, $this->customerLydBalance($named), 0.001);
+        $this->assertEqualsWithDelta(115, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+
+        ExchangeTradeService::cancelSale($deal, $this->cashier);
+        $this->assertEqualsWithDelta(40, $this->cashierAmount($this->cashierVault, $this->usd), 0.001);
+        $this->assertEqualsWithDelta(100, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+        $this->assertSame(0, Voucher::query()->where('exchange_deal_id', $deal->id)->count());
+        $this->assertEqualsWithDelta(0, $this->customerLydBalance($named), 0.001);
+
+        $unpaid = ExchangeTradeService::trade([
+            'type' => TradeSide::Buy->value,
+            'customer_id' => $named->id,
+            'currency_id' => $this->usd->id,
+            'quantity' => 1,
+            'rate' => 5,
+            'paid_amount' => 0,
+        ], $this->cashier);
+
+        $this->assertEqualsWithDelta(0, (float) $unpaid->paid_amount, 0.001);
+        $this->assertEqualsWithDelta(100, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+        $this->assertSame(0, Voucher::query()->where('exchange_deal_id', $unpaid->id)->count());
+        $this->assertEqualsWithDelta(-5, $this->customerLydBalance($named), 0.001);
+
+        $paidBuy = ExchangeTradeService::trade([
+            'type' => TradeSide::Buy->value,
+            'customer_id' => $named->id,
+            'currency_id' => $this->usd->id,
+            'quantity' => 2,
+            'rate' => 5,
+            'paid_amount' => 4,
+        ], $this->cashier);
+
+        $payment = Voucher::query()->where('exchange_deal_id', $paidBuy->id)->first();
+        $this->assertInstanceOf(Voucher::class, $payment);
+        $this->assertSame(VoucherType::Payment, $payment->type);
+        $this->assertEqualsWithDelta(4, (float) $payment->amount, 0.001);
+        $this->assertEqualsWithDelta(4, (float) $payment->lyd_amount, 0.001);
+        $this->assertEqualsWithDelta(96, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+        $this->assertEqualsWithDelta(-11, $this->customerLydBalance($named), 0.001);
+    }
+
+    private function customerLydBalance(Customer $customer): float
+    {
+        return (float) CustomerBalance::query()
+            ->where('customer_id', $customer->id)
+            ->where('currency_id', $this->lyd->id)
+            ->value('current_balance');
     }
 
     private function openDay(): void
@@ -431,6 +609,16 @@ class ExchangeTradeTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('customer_balances', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('customer_id')->constrained('customers')->cascadeOnDelete();
+            $table->foreignId('currency_id')->constrained('currencies');
+            $table->decimal('opening_balance', 18, 3)->default(0);
+            $table->decimal('current_balance', 18, 3)->default(0);
+            $table->timestamps();
+            $table->unique(['customer_id', 'currency_id']);
+        });
+
         Schema::create('exchange_deals', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('work_day_id')->constrained('work_days');
@@ -443,12 +631,27 @@ class ExchangeTradeTest extends TestCase
             $table->decimal('quantity', 18, 3);
             $table->decimal('rate', 18, 6);
             $table->decimal('lyd_amount', 18, 3);
+            $table->decimal('paid_amount', 18, 3)->default(0);
             $table->decimal('cost_price', 18, 6)->nullable();
             $table->decimal('profit', 18, 3)->nullable();
             $table->unsignedBigInteger('user_id')->nullable();
             $table->string('user_name')->nullable();
             $table->text('notes')->nullable();
             $table->string('status', 16)->default('posted');
+            $table->timestamps();
+        });
+
+        Schema::create('vouchers', function (Blueprint $table): void {
+            $table->id();
+            $table->string('type', 16);
+            $table->foreignId('customer_id')->constrained('customers');
+            $table->foreignId('currency_id')->constrained('currencies');
+            $table->decimal('amount', 18, 3);
+            $table->decimal('rate', 18, 6)->default(1);
+            $table->decimal('lyd_amount', 18, 3)->default(0);
+            $table->date('voucher_date');
+            $table->foreignId('exchange_deal_id')->nullable()->constrained('exchange_deals')->nullOnDelete();
+            $table->text('notes')->nullable();
             $table->timestamps();
         });
 

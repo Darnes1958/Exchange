@@ -18,7 +18,7 @@ class ListDailyMovements extends ListRecords
             'all' => Tab::make('الكل'),
             'cashiers' => Tab::make('الصرافون')
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('prefix', DailyMovementPrefix::Cashier->value)),
-            'managers' => Tab::make('المديرون')
+            'managers' => Tab::make('المدراء')
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('prefix', DailyMovementPrefix::Manager->value)),
         ];
     }

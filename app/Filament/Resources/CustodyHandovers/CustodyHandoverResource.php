@@ -141,7 +141,7 @@ class CustodyHandoverResource extends Resource
                         ->hiddenLabel()
                         ->allowHtml()
                         ->options(fn (): array => Currency::query()
-                            ->orderBy('code')
+                            ->orderBy('id')
                             ->get()
                             ->mapWithKeys(fn (Currency $currency): array => [
                                 $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
@@ -173,7 +173,7 @@ class CustodyHandoverResource extends Resource
                     Select::make('currency_id')
                         ->label('العملة')
                         ->hiddenLabel()
-                        ->options(fn (): array => Currency::query()->orderBy('code')->pluck('code', 'id')->all())
+                        ->options(fn (): array => Currency::query()->orderBy('id')->pluck('code', 'id')->all())
                         ->disabled()
                         ->dehydrated(false),
                     TextInput::make('amount')

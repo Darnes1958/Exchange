@@ -10,6 +10,11 @@ class ViewCompany extends ViewRecord
 {
     protected static string $resource = CompanyResource::class;
 
+    public static function canAccess(array $parameters = []): bool
+    {
+        return CompanyResource::canAccess();
+    }
+
     protected function getHeaderActions(): array
     {
         return [

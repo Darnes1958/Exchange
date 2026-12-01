@@ -164,6 +164,7 @@ class CurrencyResource extends Resource
                 TextColumn::make('sell_check_rate')->label('بيع صك')->formatStateUsing(fn (mixed $state): string => CurrencyRateChange::formatRate($state)),
                 IconColumn::make('is_active')->label('نشطة')->boolean(),
             ])
+            ->defaultSort('id')
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),

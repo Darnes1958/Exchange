@@ -6,6 +6,7 @@ use App\Enums\BranchMode;
 use App\Enums\UserRole;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
+use Filament\Models\Contracts\HasAvatar;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -29,6 +30,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property string $email
  * @property Carbon|null $email_verified_at
  * @property string $password
+ * @property string|null $avatar
  * @property UserRole $role
  * @property string|null $company
  * @property int|null $branch_id
@@ -39,9 +41,9 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['name', 'email', 'password', 'role', 'company', 'branch_id'])]
+#[Fillable(['name', 'email', 'password', 'avatar', 'role', 'company', 'branch_id'])]
 #[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
-class User extends Authenticatable implements FilamentUser, MustVerifyEmail, PasskeyUser
+class User extends Authenticatable implements FilamentUser, HasAvatar, MustVerifyEmail, PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
@@ -69,6 +71,24 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Pas
             if (! $user->role instanceof UserRole || ! $user->role->canBeAssignedBy($actor->role)) {
                 $user->role = $user->exists ? $originalRole : UserRole::Cashier;
             }
+        });
+
+        static::saving(function (User $user): void {
+            if (! $user->exists || ! $user->isDirty('password')) {
+                return;
+            }
+
+            $actor = Auth::user();
+
+            if (! $actor instanceof User || (int) $actor->getKey() === (int) $user->getKey()) {
+                return;
+            }
+
+            if (in_array($actor->role, [UserRole::Prog, UserRole::SupperAdmin], true)) {
+                return;
+            }
+
+            $user->password = $user->getOriginal('password');
         });
 
         static::saving(function (User $user): void {
@@ -197,6 +217,15 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Pas
     public function getConnectionName(): ?string
     {
         return (string) config('exchange.central_connection', config('database.default'));
+    }
+
+    public function getFilamentAvatarUrl(): ?string
+    {
+        if (blank($this->avatar)) {
+            return null;
+        }
+
+        return '/storage/'.ltrim(str_replace('\\', '/', (string) $this->avatar), '/');
     }
 
     public function canAccessPanel(Panel $panel): bool

@@ -19,18 +19,24 @@ class TextInput extends BaseTextInput
 
     public function getDefaultStateCasts(): array
     {
-        if ($this->isNumeric()) {
-            $decimals = (int) ($this->getExtraInputAttributes()['data-number-decimals'] ?? 0);
-
-            return [
-                new FormattedNumberStateCast(
-                    isInteger: $this->isInteger(),
-                    decimals: $decimals > 0 ? $decimals : null,
-                ),
-            ];
+        if (! $this->isNumeric()) {
+            return parent::getDefaultStateCasts();
         }
 
-        return parent::getDefaultStateCasts();
+        $decimals = 0;
+
+        foreach ($this->extraInputAttributes as $attributes) {
+            if (is_array($attributes) && isset($attributes['data-number-decimals'])) {
+                $decimals = (int) $attributes['data-number-decimals'];
+            }
+        }
+
+        return [
+            new FormattedNumberStateCast(
+                isInteger: $this->isInteger(),
+                decimals: $decimals > 0 ? $decimals : null,
+            ),
+        ];
     }
 
     public function getExtraInputAttributes(): array

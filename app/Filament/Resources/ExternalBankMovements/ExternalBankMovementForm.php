@@ -111,7 +111,7 @@ class ExternalBankMovementForm
                 ->options(fn (): array => Currency::query()
                     ->where('is_active', true)
                     ->where('code', '!=', 'LYD')
-                    ->orderBy('code')
+                    ->orderBy('id')
                     ->get()
                     ->mapWithKeys(fn (Currency $currency): array => [
                         $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),

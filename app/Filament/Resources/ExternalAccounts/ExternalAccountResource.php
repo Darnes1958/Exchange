@@ -93,7 +93,7 @@ class ExternalAccountResource extends Resource
                         ->allowHtml()
                         ->options(fn (): array => Currency::query()
                             ->where('code', '!=', 'LYD')
-                            ->orderBy('code')
+                            ->orderBy('id')
                             ->get()
                             ->mapWithKeys(fn (Currency $currency): array => [
                                 $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),

@@ -24,6 +24,7 @@ class ExchangeDeal extends CompanyModel
         'quantity',
         'rate',
         'lyd_amount',
+        'paid_amount',
         'cost_price',
         'profit',
         'user_id',
@@ -41,6 +42,7 @@ class ExchangeDeal extends CompanyModel
             'quantity' => 'decimal:3',
             'rate' => 'decimal:6',
             'lyd_amount' => 'decimal:3',
+            'paid_amount' => 'decimal:3',
             'cost_price' => 'decimal:6',
             'profit' => 'decimal:3',
         ];
@@ -74,5 +76,10 @@ class ExchangeDeal extends CompanyModel
     public function logs(): HasMany
     {
         return $this->hasMany(ExchangeDealLog::class);
+    }
+
+    public function vouchers(): HasMany
+    {
+        return $this->hasMany(Voucher::class);
     }
 }

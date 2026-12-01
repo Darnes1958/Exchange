@@ -177,6 +177,8 @@ class DailyMovementTest extends TestCase
         $first = $handover->dailyMovement;
         $this->assertSame('C1', $first?->serial);
         $this->assertSame(DailyMovementPrefix::Cashier, $first?->prefix);
+        $this->assertSame(['LYD', 'USD'], $first?->currencyCodes());
+        $this->assertStringContainsString('images/currencies/usd.svg', (string) $first?->currencyFlagHtml());
         $this->assertSame($this->cashier->id, $first?->user_id);
         $this->assertSame($this->branch->id, $first?->branch_id);
 
@@ -190,6 +192,7 @@ class DailyMovementTest extends TestCase
         ], $this->cashier);
 
         $this->assertSame('C2', $deal->dailyMovement?->serial);
+        $this->assertSame(['USD'], $deal->dailyMovement?->currencyCodes());
 
         $cancelled = ExchangeTradeService::cancelSale($deal, $this->cashier);
         $this->assertSame(DealStatus::Cancelled, $cancelled->status);
@@ -229,6 +232,7 @@ class DailyMovementTest extends TestCase
         ], $this->manager);
 
         $this->assertSame('M1', $deposit->dailyMovement?->serial);
+        $this->assertSame(['USD'], $deposit->dailyMovement?->currencyCodes());
         $this->assertSame(DailyMovementPrefix::Manager, $deposit->dailyMovement?->prefix);
         $this->assertSame($this->manager->id, $deposit->dailyMovement?->user_id);
 
@@ -436,6 +440,7 @@ class DailyMovementTest extends TestCase
             $table->decimal('quantity', 18, 3);
             $table->decimal('rate', 18, 6);
             $table->decimal('lyd_amount', 18, 3);
+            $table->decimal('paid_amount', 18, 3)->default(0);
             $table->decimal('cost_price', 18, 6)->nullable();
             $table->decimal('profit', 18, 3)->nullable();
             $table->unsignedBigInteger('user_id')->nullable();

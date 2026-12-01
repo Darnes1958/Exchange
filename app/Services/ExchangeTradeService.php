@@ -19,9 +19,12 @@ use App\Models\ExchangeDealLog;
 use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
+use App\Models\Voucher;
 use App\Models\WorkDay;
+use App\Enums\VoucherType;
 use App\Support\OpeningPhase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class ExchangeTradeService
@@ -111,6 +114,8 @@ class ExchangeTradeService
             }
 
             $lydAmount = self::money((float) $quantity * (float) $rate);
+            $customer = Customer::query()->find($customerId);
+            $paidAmount = self::paidAmount($customer instanceof Customer ? $customer : null, $lydAmount, $data);
 
             $mainVault = MainVault::query()
                 ->where('branch_id', $cashierVault->branch_id)
@@ -147,11 +152,10 @@ class ExchangeTradeService
                 $profit = self::money(((float) $rate - (float) $costPrice) * (float) $quantity);
 
                 self::changeCashierBalance($cashierVault, (int) $currency->id, $quantity, false);
-                self::changeCashierBalance($cashierVault, (int) $lyd->id, $lydAmount, true);
+                self::movePaidLyd($cashierVault, (int) $lyd->id, $paidAmount, true);
             } else {
-                self::ensureCashierBalance($cashierVault, (int) $lyd->id, $lydAmount, 'الدينار الليبي');
+                self::movePaidLyd($cashierVault, (int) $lyd->id, $paidAmount, false);
                 self::recalculatePurchaseCost($mainVault, $cashierVault, $currency, $mainBalance, $quantity, $rate);
-                self::changeCashierBalance($cashierVault, (int) $lyd->id, $lydAmount, false);
                 self::changeCashierBalance($cashierVault, (int) $currency->id, $quantity, true);
             }
 
@@ -166,6 +170,7 @@ class ExchangeTradeService
                 'quantity' => $quantity,
                 'rate' => $rate,
                 'lyd_amount' => $lydAmount,
+                'paid_amount' => $paidAmount,
                 'cost_price' => $costPrice,
                 'profit' => $profit,
                 'user_id' => $user->id,
@@ -184,6 +189,9 @@ class ExchangeTradeService
                 $lydAmount,
             );
 
+            self::postDealBalance($deal);
+            self::syncPaidReceipt($deal);
+
             return $deal;
         });
     }
@@ -201,20 +209,23 @@ class ExchangeTradeService
             $locked = self::lockedOpenSale($deal, $user);
             $before = self::snapshot($locked);
             [$currency, $customerId, $quantity, $rate, $payment, $lydAmount, $bankAccountId] = self::saleInput($data);
+            $customer = Customer::query()->find($customerId);
+            $paidAmount = self::paidAmount($customer instanceof Customer ? $customer : null, $lydAmount, $data);
             $lyd = self::lydCurrency();
             $vault = self::actingVault($user);
+            $oldPaid = self::money($locked->paid_amount ?? $locked->lyd_amount);
+            self::postDealBalance($locked, reverse: true);
 
             $sameMovement = (int) $locked->currency_id === (int) $currency->id
                 && self::money($locked->quantity) === $quantity
-                && self::money($locked->lyd_amount) === $lydAmount;
+                && $oldPaid === $paidAmount;
 
             if (! $sameMovement) {
-                self::ensureCashierBalance($vault, (int) $lyd->id, self::money($locked->lyd_amount), 'الدينار الليبي');
+                self::movePaidLyd($vault, (int) $lyd->id, $oldPaid, false);
                 self::changeCashierBalance($vault, (int) $locked->currency_id, self::money($locked->quantity), true);
-                self::changeCashierBalance($vault, (int) $lyd->id, self::money($locked->lyd_amount), false);
                 self::ensureCashierBalance($vault, (int) $currency->id, $quantity, $currency->code);
                 self::changeCashierBalance($vault, (int) $currency->id, $quantity, false);
-                self::changeCashierBalance($vault, (int) $lyd->id, $lydAmount, true);
+                self::movePaidLyd($vault, (int) $lyd->id, $paidAmount, true);
             }
 
             $costPrice = (int) $locked->currency_id === (int) $currency->id
@@ -232,12 +243,15 @@ class ExchangeTradeService
                 'quantity' => $quantity,
                 'rate' => $rate,
                 'lyd_amount' => $lydAmount,
+                'paid_amount' => $paidAmount,
                 'cost_price' => $costPrice,
                 'profit' => self::money(((float) $rate - (float) $costPrice) * (float) $quantity),
                 'notes' => $data['notes'] ?? null,
             ]);
             $locked->save();
             $locked->refresh();
+            self::postDealBalance($locked);
+            self::syncPaidReceipt($locked);
             self::writeLog($locked, DealLogAction::Edit, $user, $before, self::snapshot($locked));
 
             return $locked;
@@ -256,13 +270,14 @@ class ExchangeTradeService
             $lyd = self::lydCurrency();
             $vault = self::actingVault($user);
 
-            self::ensureCashierBalance($vault, (int) $lyd->id, self::money($locked->lyd_amount), 'الدينار الليبي');
+            self::movePaidLyd($vault, (int) $lyd->id, self::money($locked->paid_amount ?? $locked->lyd_amount), false);
             self::changeCashierBalance($vault, (int) $locked->currency_id, self::money($locked->quantity), true);
-            self::changeCashierBalance($vault, (int) $lyd->id, self::money($locked->lyd_amount), false);
 
             $locked->status = DealStatus::Cancelled;
             $locked->save();
             $locked->refresh();
+            self::postDealBalance($locked, reverse: true);
+            self::syncPaidReceipt($locked, remove: true);
             self::writeLog($locked, DealLogAction::Cancel, $user, $before, self::snapshot($locked));
 
             $workDay = WorkDay::query()->where('status', WorkDayStatus::Open)->latest('id')->first();
@@ -425,6 +440,7 @@ class ExchangeTradeService
             'quantity' => (string) $deal->quantity,
             'rate' => (string) $deal->rate,
             'lyd_amount' => (string) $deal->lyd_amount,
+            'paid_amount' => (string) $deal->paid_amount,
             'cost_price' => (string) $deal->cost_price,
             'profit' => (string) $deal->profit,
             'notes' => $deal->notes,
@@ -465,6 +481,7 @@ class ExchangeTradeService
             'quantity' => 'الكمية',
             'rate' => 'السعر',
             'lyd_amount' => 'مقابل الدينار',
+            'paid_amount' => 'المدفوع',
             'cost_price' => 'التكلفة',
             'profit' => 'الربح',
             'notes' => 'الملاحظات',
@@ -571,6 +588,106 @@ class ExchangeTradeService
             ? self::add($available, $amount)
             : self::subtract($available, $amount);
         $balance->save();
+    }
+
+    private static function paidAmount(?Customer $customer, string $lydAmount, array $data): string
+    {
+        $hasPaid = array_key_exists('paid_amount', $data) && $data['paid_amount'] !== null && $data['paid_amount'] !== '';
+        $paid = $hasPaid ? self::money($data['paid_amount']) : null;
+
+        if ($customer instanceof Customer && $customer->is_general) {
+            if ($paid !== null && round((float) $paid, 3) !== round((float) $lydAmount, 3)) {
+                throw ValidationException::withMessages([
+                    'paid_amount' => 'الزبون العام يجب السداد بالكامل.',
+                ]);
+            }
+
+            return $lydAmount;
+        }
+
+        $paid ??= '0.000';
+
+        if ((float) $paid < 0) {
+            throw ValidationException::withMessages([
+                'paid_amount' => 'المدفوع لا يكون سالباً.',
+            ]);
+        }
+
+        if (self::exceeds($paid, $lydAmount)) {
+            throw ValidationException::withMessages([
+                'paid_amount' => 'المدفوع لا يتجاوز قيمة المباع.',
+            ]);
+        }
+
+        return $paid;
+    }
+
+    private static function movePaidLyd(CashierVault $cashierVault, int $lydId, string $paid, bool $add): void
+    {
+        if ((float) $paid <= 0) {
+            return;
+        }
+
+        if (! $add) {
+            self::ensureCashierBalance($cashierVault, $lydId, $paid, 'الدينار الليبي');
+        }
+
+        self::changeCashierBalance($cashierVault, $lydId, $paid, $add);
+    }
+
+    private static function syncPaidReceipt(ExchangeDeal $deal, bool $remove = false): void
+    {
+        $connection = (new Voucher)->getConnectionName();
+
+        if (! Schema::connection($connection)->hasTable('vouchers')) {
+            return;
+        }
+
+        $deal->loadMissing('customer');
+        $paid = self::money($deal->paid_amount ?? 0);
+        $remove = $remove || (float) $paid <= 0 || ($deal->customer instanceof Customer && $deal->customer->is_general);
+
+        $existing = Voucher::query()->where('exchange_deal_id', $deal->id)->first();
+
+        if ($remove) {
+            $existing?->delete();
+
+            return;
+        }
+
+        $lyd = self::lydCurrency();
+        $isBuy = $deal->type === TradeSide::Buy;
+        $attributes = [
+            'type' => $isBuy ? VoucherType::Payment : VoucherType::Receipt,
+            'customer_id' => $deal->customer_id,
+            'currency_id' => $lyd->id,
+            'amount' => $paid,
+            'rate' => '1.000000',
+            'voucher_date' => $existing?->voucher_date?->toDateString() ?? now()->toDateString(),
+            'exchange_deal_id' => $deal->id,
+        ];
+
+        if ($existing instanceof Voucher) {
+            $existing->fill($attributes)->save();
+
+            return;
+        }
+
+        Voucher::query()->create([
+            ...$attributes,
+            'notes' => ($isBuy ? 'إيصال دفع عن عملية الشراء رقم ' : 'إيصال قبض عن عملية البيع رقم ').$deal->id,
+        ]);
+    }
+
+    private static function postDealBalance(ExchangeDeal $deal, bool $reverse = false): void
+    {
+        $sell = $deal->type === TradeSide::Sell;
+
+        CustomerBalanceLedger::apply(
+            (int) $deal->customer_id,
+            self::money($deal->lyd_amount),
+            $reverse ? ! $sell : $sell,
+        );
     }
 
     private static function money(mixed $value): string

@@ -85,7 +85,7 @@ class BranchResource extends Resource
             ->columns([
                 TextColumn::make('name')->label('الفرع')->searchable(),
                 TextColumn::make('managers_label')
-                    ->label('المديرون')
+                    ->label('المدراء')
                     ->state(function (Branch $record): string {
                         $names = static::companyUsers()
                             ->where('role', UserRole::Admin)

@@ -2,18 +2,30 @@
 
 namespace App\Models;
 
+use App\Enums\DailyMovementKind;
+use App\Enums\UserRole;
 use App\Enums\VoucherType;
+use App\Models\Concerns\HasDailyMovements;
+use App\Services\CustomerBalanceLedger;
+use App\Services\DailyMovementService;
 use App\Support\OpeningPhase;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class Voucher extends CompanyModel
 {
+    use HasDailyMovements;
     protected $fillable = [
         'type',
         'customer_id',
         'currency_id',
         'amount',
+        'rate',
+        'lyd_amount',
         'voucher_date',
+        'exchange_deal_id',
         'notes',
     ];
 
@@ -22,6 +34,8 @@ class Voucher extends CompanyModel
         return [
             'type' => VoucherType::class,
             'amount' => 'decimal:3',
+            'rate' => 'decimal:6',
+            'lyd_amount' => 'decimal:3',
             'voucher_date' => 'date',
         ];
     }
@@ -36,10 +50,164 @@ class Voucher extends CompanyModel
         return $this->belongsTo(Currency::class);
     }
 
+    public function exchangeDeal(): BelongsTo
+    {
+        return $this->belongsTo(ExchangeDeal::class);
+    }
+
     protected static function booted(): void
     {
-        static::saving(function (): void {
+        static::saving(function (Voucher $voucher): void {
             OpeningPhase::assertOperationsAllowed();
+            $voucher->applyLydCounterpart();
         });
+
+        static::created(function (Voucher $voucher): void {
+            $voucher->postBalance();
+            $voucher->syncJournal();
+        });
+
+        static::updated(function (Voucher $voucher): void {
+            if ($voucher->wasChanged(['customer_id', 'type', 'lyd_amount'])) {
+                CustomerBalanceLedger::applyVoucher(
+                    (int) $voucher->getOriginal('customer_id'),
+                    (string) $voucher->getOriginal('lyd_amount'),
+                    $voucher->getOriginal('type'),
+                    reverse: true,
+                );
+                $voucher->postBalance();
+            }
+
+            $voucher->syncJournal();
+        });
+
+        static::deleted(function (Voucher $voucher): void {
+            $voucher->postBalance(reverse: true);
+            $voucher->removeJournal();
+        });
+    }
+
+    private function applyLydCounterpart(): void
+    {
+        $currency = Currency::query()->find($this->currency_id);
+
+        if (! $currency instanceof Currency) {
+            throw ValidationException::withMessages([
+                'currency_id' => 'حدد العملة.',
+            ]);
+        }
+
+        $amount = number_format((float) $this->amount, 3, '.', '');
+
+        if ($currency->isLibyanDinar()) {
+            $this->rate = '1.000000';
+            $this->lyd_amount = $amount;
+
+            return;
+        }
+
+        $rate = number_format((float) $this->rate, 6, '.', '');
+
+        if ((float) $rate <= 0) {
+            throw ValidationException::withMessages([
+                'rate' => 'أدخل سعراً أكبر من صفر.',
+            ]);
+        }
+
+        $this->rate = $rate;
+        $this->lyd_amount = number_format((float) $amount * (float) $rate, 3, '.', '');
+    }
+
+    private function postBalance(bool $reverse = false): void
+    {
+        CustomerBalanceLedger::applyVoucher(
+            (int) $this->customer_id,
+            (string) $this->lyd_amount,
+            $this->type,
+            $reverse,
+        );
+    }
+
+    private function syncJournal(): void
+    {
+        if (! $this->journalTableExists()) {
+            return;
+        }
+
+        $movement = $this->dailyMovement()->first();
+
+        if ($movement instanceof DailyMovement) {
+            $movement->kind = $this->journalKind();
+            $movement->title = $this->journalTitle();
+            $movement->amount = number_format((float) $this->lyd_amount, 3, '.', '');
+            $movement->save();
+
+            return;
+        }
+
+        $user = Auth::user();
+        $day = WorkDay::current();
+        $vault = $user instanceof User && $user->role === UserRole::Cashier
+            ? CashierVault::query()->where('user_id', $user->id)->where('is_active', true)->first()
+            : null;
+
+        if (! $user instanceof User || ! $day instanceof WorkDay || ! $vault instanceof CashierVault) {
+            return;
+        }
+
+        DailyMovementService::recordCashier(
+            $day,
+            $user,
+            $vault,
+            $this,
+            $this->journalKind(),
+            $this->journalTitle(),
+            $this->lyd_amount,
+        );
+    }
+
+    private function removeJournal(): void
+    {
+        if (! $this->journalTableExists()) {
+            return;
+        }
+
+        $this->dailyMovements()->delete();
+    }
+
+    private function journalKind(): DailyMovementKind
+    {
+        return $this->type === VoucherType::Payment
+            ? DailyMovementKind::VoucherPayment
+            : DailyMovementKind::VoucherReceipt;
+    }
+
+    private function journalTitle(): string
+    {
+        $this->loadMissing(['customer', 'currency']);
+        $label = $this->journalKind()->label();
+
+        if ($this->exchange_deal_id) {
+            $label .= ' عن عملية '.($this->type === VoucherType::Payment ? 'الشراء' : 'البيع').' رقم '.$this->exchange_deal_id;
+        }
+
+        $detail = trim(implode(' ', array_filter([
+            $this->customer?->name,
+            $this->currency?->code,
+            number_format((float) $this->amount, 3, '.', ''),
+        ])));
+
+        return $detail !== '' ? $label.' — '.$detail : $label;
+    }
+
+    private function journalTableExists(): bool
+    {
+        $connection = $this->getConnectionName();
+
+        if (is_string($connection) && $connection !== '') {
+            return Schema::connection($connection)->hasTable('daily_movements');
+        }
+
+        return Schema::hasTable('daily_movements');
     }
 }

@@ -117,7 +117,6 @@ class OfficeOpeningBalanceTest extends TestCase
 
         $internal = TransferOffice::query()->create([
             'name' => 'مكتب طرابلس',
-            'city' => 'طرابلس',
             'opening_balance' => 100,
             'cost_price' => 1.5,
         ]);

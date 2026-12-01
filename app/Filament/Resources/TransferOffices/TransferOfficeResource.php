@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\TransferOffices;
 
 use App\Filament\Concerns\ShowsInCashierDataLists;
+use App\Filament\Forms\CitySelect;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\TransferOffices\Pages\CreateTransferOffice;
 use App\Filament\Resources\TransferOffices\Pages\EditTransferOffice;
@@ -18,6 +19,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class TransferOfficeResource extends Resource
@@ -62,10 +64,7 @@ class TransferOfficeResource extends Resource
                 ->label('اسم المكتب')
                 ->required()
                 ->maxLength(255),
-            TextInput::make('city')
-                ->label('المدينة')
-                ->required()
-                ->maxLength(255),
+            CitySelect::make(),
             TextInput::make('opening_balance')
                 ->label('الرصيد المنقول')
                 ->numeric()
@@ -98,7 +97,7 @@ class TransferOfficeResource extends Resource
         return $table
             ->columns([
                 TextColumn::make('name')->label('المكتب')->searchable(),
-                TextColumn::make('city')->label('المدينة')->searchable(),
+                TextColumn::make('city.name')->label('المدينة')->searchable(),
                 TextColumn::make('opening_balance')->label('الرصيد المنقول')->numeric(decimalPlaces: 3),
                 TextColumn::make('balance')->label('الرصيد الحالي')->numeric(decimalPlaces: 3),
                 TextColumn::make('cost_price')->label('سعر التكلفة')->numeric(decimalPlaces: 6),
@@ -109,6 +108,11 @@ class TransferOfficeResource extends Resource
                 EditAction::make(),
                 static::cancelAction(),
             ]);
+    }
+
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->with('city');
     }
 
     protected static function canAdjustCarriedBalance(): bool

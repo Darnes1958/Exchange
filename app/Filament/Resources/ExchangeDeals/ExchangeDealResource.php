@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ExchangeDeals;
 
+use App\Enums\DailyMovementKind;
 use App\Enums\DealPayment;
 use App\Enums\DealStatus;
 use App\Enums\TradeSide;
@@ -15,9 +16,13 @@ use App\Filament\Resources\ExchangeDeals\Pages\ListExchangeDeals;
 use App\Filament\Resources\ExchangeDeals\Pages\ViewExchangeDeal;
 use App\Filament\Resources\ExchangeDeals\RelationManagers\ExchangeDealLogsRelationManager;
 use App\Models\CashierVault;
+use App\Models\CashierVaultBalance;
 use App\Models\Currency;
+use App\Models\CustodyHandover;
 use App\Models\Customer;
+use App\Models\DailyMovement;
 use App\Models\ExchangeDeal;
+use App\Models\Voucher;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\ExchangeTradeService;
@@ -41,6 +46,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
@@ -152,6 +158,8 @@ class ExchangeDealResource extends Resource
                             $set('local_bank_id', null);
                             $set('local_bank_branch_id', null);
                             $set('bank_account_id', null);
+                        } elseif (! in_array((int) $get('currency_id'), static::cashierHeldCurrencyIds(), true)) {
+                            $set('currency_id', static::defaultSellCurrencyId());
                         }
 
                         static::fillRate($get, $set);
@@ -182,6 +190,7 @@ class ExchangeDealResource extends Resource
                         ->default(fn (): mixed => Customer::query()->where('is_general', true)->value('id') ?? 1)
                         ->searchable()
                         ->preload()
+                        ->live()
                         ->required()
                         ->manageOptionForm(fn (): array => CustomerResource::formFields())
                         ->createOptionAction(fn (Action $action): Action => $action
@@ -219,22 +228,23 @@ class ExchangeDealResource extends Resource
                         ->hiddenLabel()
                         ->prefix('العملة')
                         ->allowHtml()
-                        ->options(fn (): array => Currency::query()
-                            ->where('is_active', true)
-                            ->where('code', '!=', 'LYD')
-                            ->orderBy('code')
-                            ->get()
-                            ->mapWithKeys(fn (Currency $currency): array => [
-                                $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
-                            ])
-                            ->all())
+                        ->options(fn (Get $get, ?ExchangeDeal $record): array => static::currencyOptions(
+                            (string) $get('type'),
+                            $record instanceof ExchangeDeal ? (int) $record->currency_id : null,
+                        ))
                         ->searchable()
                         ->live()
-                        ->default(fn (): mixed => Currency::query()->where('code', 'USD')->value('id'))
+                        ->default(fn (): mixed => static::defaultSellCurrencyId())
                         ->required()
+                        ->extraAttributes(['data-focus-quantity' => '1'])
                         ->afterStateUpdated(function (Get $get, Set $set): void {
                             static::fillRate($get, $set);
-                        }),
+                        })
+                        ->afterStateUpdatedJs(<<<'JS'
+                            if (typeof requestQuantityFocus === 'function') {
+                                requestQuantityFocus();
+                            }
+                        JS),
                     TextInput::make('quantity')
                         ->label('الكمية')
                         ->hiddenLabel()
@@ -255,9 +265,35 @@ class ExchangeDealResource extends Resource
                         ->step(0.001)
                         ->live()
                         ->required()
-                        ->default(fn (): mixed => Numbers::format(Currency::query()->where('code', 'USD')->value('sell_cash_rate'), 3))
+                        ->default(function (): mixed {
+                            $currency = Currency::query()->find(static::defaultSellCurrencyId());
+
+                            return $currency instanceof Currency
+                                ? Numbers::format($currency->sell_cash_rate, 3)
+                                : null;
+                        })
                         ->extraInputAttributes(['data-number-decimals' => '3']),
                 ]),
+            TextInput::make('paid_amount')
+                ->label('المدفوع')
+                ->numeric()
+                ->default(0)
+                ->minValue(0)
+                ->step(0.001)
+                ->live()
+                ->visible(fn (Get $get): bool => ! static::customerIsGeneral($get('customer_id')))
+                ->dehydrated(fn (Get $get): bool => ! static::customerIsGeneral($get('customer_id')))
+                ->required(fn (Get $get): bool => ! static::customerIsGeneral($get('customer_id')))
+                ->rule(function (Get $get): \Closure {
+                    return function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
+                        if ((float) $value > static::lydPreview($get)) {
+                            $fail('المدفوع لا يتجاوز قيمة المباع.');
+                        }
+                    };
+                })
+                ->helperText('يمكن أن يكون صفراً، ولا يتجاوز القيمة الإجمالية بالدينار. البيع يُصدر إيصال قبض والشراء إيصال دفع بالقيمة المدفوعة، ويُرصد الباقي على رصيد الزبون بالدينار.')
+                ->extraInputAttributes(['data-number-decimals' => '3'])
+                ->columnSpanFull(),
             TextInput::make('notes')
                 ->label('ملاحظات')
                 ->maxLength(255)
@@ -299,6 +335,10 @@ class ExchangeDealResource extends Resource
                     ->label('الدينار')
                     ->numeric(decimalPlaces: 3)
                     ->summarize(static::dayTotal(3)),
+                TextColumn::make('paid_amount')
+                    ->label('المدفوع')
+                    ->numeric(decimalPlaces: 3)
+                    ->placeholder('—'),
                 TextColumn::make('cost_price')->label('التكلفة')->numeric(decimalPlaces: 3),
                 TextColumn::make('profit')
                     ->label('الربح')
@@ -356,9 +396,367 @@ class ExchangeDealResource extends Resource
         }}, 3));
     }
 
+    public static function customerIsGeneral(mixed $customerId): bool
+    {
+        if (blank($customerId)) {
+            return true;
+        }
+
+        return (bool) Customer::query()->whereKey($customerId)->value('is_general');
+    }
+
     public static function lydPreview(Get $get): float
     {
         return round(static::numericValue($get('quantity')) * static::numericValue($get('rate')), 3);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function currencyOptions(?string $type, ?int $includeCurrencyId = null): array
+    {
+        $query = Currency::query()
+            ->where('is_active', true)
+            ->where('code', '!=', 'LYD')
+            ->orderBy('id');
+
+        if ($type !== TradeSide::Buy->value) {
+            $ids = static::cashierHeldCurrencyIds();
+
+            if ($includeCurrencyId) {
+                $ids[] = $includeCurrencyId;
+            }
+
+            if ($ids === []) {
+                return [];
+            }
+
+            $query->whereIn('id', array_values(array_unique($ids)));
+        }
+
+        return $query
+            ->get()
+            ->mapWithKeys(fn (Currency $currency): array => [
+                $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
+            ])
+            ->all();
+    }
+
+    public static function defaultSellCurrencyId(): ?int
+    {
+        $ids = static::cashierHeldCurrencyIds();
+
+        if ($ids === []) {
+            return null;
+        }
+
+        $usd = Currency::query()->where('code', 'USD')->whereIn('id', $ids)->value('id');
+
+        if ($usd) {
+            return (int) $usd;
+        }
+
+        $first = Currency::query()->whereIn('id', $ids)->orderBy('id')->value('id');
+
+        return $first ? (int) $first : null;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private static function cashierHeldCurrencyIds(): array
+    {
+        $user = Auth::user();
+
+        if (! $user instanceof User) {
+            return [];
+        }
+
+        $vaultId = CashierVault::query()
+            ->where('user_id', $user->id)
+            ->where('is_active', true)
+            ->value('id');
+
+        if (! $vaultId) {
+            return [];
+        }
+
+        return CashierVaultBalance::query()
+            ->where('cashier_vault_id', $vaultId)
+            ->where('current_balance', '>', 0)
+            ->pluck('currency_id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+    }
+
+    public static function cashierJournalQuery(): Builder
+    {
+        $query = DailyMovement::query()->with([
+            'movable' => function (MorphTo $morphTo): void {
+                $morphTo->morphWith([
+                    ExchangeDeal::class => ['currency', 'customer', 'bankAccount.bankBranch.bank'],
+                    CustodyHandover::class => ['lines.currency'],
+                    Voucher::class => ['currency', 'customer'],
+                ]);
+            },
+        ]);
+
+        $day = WorkDay::current();
+        $user = Auth::user();
+        $vaultId = $user instanceof User
+            ? CashierVault::query()->where('user_id', $user->id)->where('is_active', true)->value('id')
+            : null;
+
+        if (! $day instanceof WorkDay) {
+            return $query->whereRaw('0 = 1');
+        }
+
+        return $query
+            ->where('work_day_id', $day->id)
+            ->where(function (Builder $query) use ($vaultId): void {
+                $query->where('kind', DailyMovementKind::ExchangeDeal->value);
+
+                if ($vaultId) {
+                    $query->orWhere(function (Builder $query) use ($vaultId): void {
+                        $query->where('cashier_vault_id', $vaultId)
+                            ->whereIn('kind', [
+                                DailyMovementKind::CustodyIssue->value,
+                                DailyMovementKind::CustodyReturn->value,
+                                DailyMovementKind::VoucherReceipt->value,
+                                DailyMovementKind::VoucherPayment->value,
+                            ]);
+                    });
+                }
+            });
+    }
+
+    public static function cashierJournalTable(Table $table): Table
+    {
+        return $table
+            ->query(fn (): Builder => static::cashierJournalQuery())
+            ->columns([
+                TextColumn::make('serial')->label('الحركة')->searchable(),
+                TextColumn::make('movable_id')->label('الرقم'),
+                TextColumn::make('created_at')->label('الوقت')->dateTime('Y-m-d H:i'),
+                TextColumn::make('deal_status')
+                    ->label('الحالة')
+                    ->state(fn (DailyMovement $record): string => static::movementDeal($record)?->status->label() ?? '—')
+                    ->color(fn (DailyMovement $record): ?string => static::movementDeal($record)?->status === DealStatus::Cancelled ? 'danger' : null),
+                TextColumn::make('movement_type')
+                    ->label('النوع')
+                    ->state(fn (DailyMovement $record): string => static::movementTypeLabel($record))
+                    ->color(fn (DailyMovement $record): string => static::movementTypeColor($record)),
+                TextColumn::make('deal_payment')
+                    ->label('الدفع')
+                    ->state(fn (DailyMovement $record): string => static::movementDeal($record)?->payment->label() ?? '—'),
+                TextColumn::make('deal_customer')
+                    ->label('الزبون')
+                    ->state(fn (DailyMovement $record): string => static::movementDeal($record)?->customer?->name
+                        ?? static::movementVoucher($record)?->customer?->name
+                        ?? '—'),
+                TextColumn::make('deal_account')
+                    ->label('الحساب')
+                    ->state(fn (DailyMovement $record): string => static::movementDeal($record)?->bankAccount?->label() ?: '—'),
+                TextColumn::make('currency_flag')
+                    ->label('العملة')
+                    ->html()
+                    ->state(fn (DailyMovement $record): string => $record->currencyFlagHtml()),
+                TextColumn::make('deal_quantity')
+                    ->label('الكمية')
+                    ->state(fn (DailyMovement $record): string => static::movementQuantity($record)),
+                TextColumn::make('deal_rate')
+                    ->label('السعر')
+                    ->state(fn (DailyMovement $record): string => static::movementMoney(
+                        static::movementDeal($record)?->rate ?? static::movementVoucher($record)?->rate,
+                        3,
+                    )),
+                TextColumn::make('deal_lyd')
+                    ->label('الدينار')
+                    ->state(fn (DailyMovement $record): string => static::movementMoney(
+                        static::movementDeal($record)?->lyd_amount ?? static::custodyLyd($record) ?? static::movementVoucher($record)?->lyd_amount,
+                        3,
+                    )),
+                TextColumn::make('deal_paid')
+                    ->label('المدفوع')
+                    ->state(fn (DailyMovement $record): string => static::movementMoney(static::movementDeal($record)?->paid_amount, 3)),
+                TextColumn::make('deal_cost')
+                    ->label('التكلفة')
+                    ->state(fn (DailyMovement $record): string => static::movementMoney(static::movementDeal($record)?->cost_price, 3)),
+                TextColumn::make('deal_profit')
+                    ->label('الربح')
+                    ->state(fn (DailyMovement $record): string => static::movementMoney(static::movementDeal($record)?->profit, 3)),
+            ])
+            ->description(fn (): string => 'إجمالي الدينار '.static::openDayDealTotal('lyd_amount').' — إجمالي الربح '.static::openDayDealTotal('profit'))
+            ->defaultSort('id', 'desc')
+            ->recordUrl(function (DailyMovement $record): ?string {
+                $deal = static::movementDeal($record);
+
+                if (! $deal instanceof ExchangeDeal || ! static::canView($deal)) {
+                    return null;
+                }
+
+                return static::getUrl('view', ['record' => $deal]);
+            })
+            ->recordActions([
+                Action::make('viewDeal')
+                    ->label('عرض')
+                    ->icon('heroicon-o-eye')
+                    ->url(fn (DailyMovement $record): ?string => ($deal = static::movementDeal($record)) instanceof ExchangeDeal
+                        ? static::getUrl('view', ['record' => $deal])
+                        : null)
+                    ->visible(fn (DailyMovement $record): bool => static::movementDeal($record) instanceof ExchangeDeal),
+                Action::make('editDeal')
+                    ->label('تعديل')
+                    ->icon('heroicon-o-pencil-square')
+                    ->url(fn (DailyMovement $record): ?string => ($deal = static::movementDeal($record)) instanceof ExchangeDeal && static::canRevise($deal)
+                        ? static::getUrl('edit', ['record' => $deal])
+                        : null)
+                    ->visible(fn (DailyMovement $record): bool => ($deal = static::movementDeal($record)) instanceof ExchangeDeal && static::canRevise($deal)),
+                static::journalCancelAction(),
+            ]);
+    }
+
+    public static function movementDeal(DailyMovement $movement): ?ExchangeDeal
+    {
+        return $movement->movable instanceof ExchangeDeal ? $movement->movable : null;
+    }
+
+    public static function movementVoucher(DailyMovement $movement): ?Voucher
+    {
+        return $movement->movable instanceof Voucher ? $movement->movable : null;
+    }
+
+    public static function movementTypeLabel(DailyMovement $movement): string
+    {
+        $deal = static::movementDeal($movement);
+
+        if ($deal instanceof ExchangeDeal && $movement->kind === DailyMovementKind::ExchangeDeal) {
+            return $deal->type->label();
+        }
+
+        if ($movement->kind === DailyMovementKind::ExchangeDealCancel) {
+            return 'إلغاء '.($deal?->type->label() ?? 'صرف');
+        }
+
+        return $movement->kind instanceof DailyMovementKind ? $movement->kind->label() : (string) $movement->kind;
+    }
+
+    public static function movementTypeColor(DailyMovement $movement): string
+    {
+        $deal = static::movementDeal($movement);
+
+        if ($deal instanceof ExchangeDeal && $movement->kind === DailyMovementKind::ExchangeDeal) {
+            return $deal->type === TradeSide::Sell ? 'success' : 'danger';
+        }
+
+        if ($movement->kind === DailyMovementKind::CustodyIssue || $movement->kind === DailyMovementKind::VoucherReceipt) {
+            return 'info';
+        }
+
+        if ($movement->kind === DailyMovementKind::VoucherPayment) {
+            return 'danger';
+        }
+
+        if ($movement->kind === DailyMovementKind::CustodyReturn || $movement->kind === DailyMovementKind::ExchangeDealCancel) {
+            return 'warning';
+        }
+
+        return 'gray';
+    }
+
+    private static function journalCancelAction(): Action
+    {
+        return Action::make('cancelDeal')
+            ->label('إلغاء')
+            ->color('danger')
+            ->requiresConfirmation()
+            ->modalHeading('إلغاء عملية البيع')
+            ->modalDescription('تُعاد العملة إلى العهدة ويُخصم مقابل الدينار، ويُحفظ سجل الإلغاء.')
+            ->visible(fn (DailyMovement $record): bool => ($deal = static::movementDeal($record)) instanceof ExchangeDeal && static::canRevise($deal))
+            ->action(function (DailyMovement $record): void {
+                $deal = static::movementDeal($record);
+                $user = Auth::user();
+
+                if (! $deal instanceof ExchangeDeal) {
+                    return;
+                }
+
+                try {
+                    ExchangeTradeService::cancelSale($deal, $user instanceof User ? $user : null);
+                    Notification::make()->title('أُلغيت عملية البيع')->success()->send();
+                } catch (ValidationException $exception) {
+                    Notification::make()
+                        ->title(collect($exception->errors())->flatten()->first())
+                        ->danger()
+                        ->send();
+                }
+            });
+    }
+
+    private static function movementQuantity(DailyMovement $movement): string
+    {
+        $deal = static::movementDeal($movement);
+
+        if ($deal instanceof ExchangeDeal) {
+            return number_format((float) $deal->quantity, 3, '.', ',');
+        }
+
+        $voucher = static::movementVoucher($movement);
+
+        if ($voucher instanceof Voucher) {
+            return number_format((float) $voucher->amount, 3, '.', ',');
+        }
+
+        $handover = $movement->movable;
+
+        if (! $handover instanceof CustodyHandover) {
+            return '—';
+        }
+
+        $summary = $handover->lines
+            ->map(fn ($line): string => trim(($line->currency?->code ?? '').' '.number_format((float) $line->amount, 3, '.', ',')))
+            ->filter()
+            ->implode('، ');
+
+        return $summary !== '' ? $summary : '—';
+    }
+
+    private static function custodyLyd(DailyMovement $movement): mixed
+    {
+        $handover = $movement->movable;
+
+        if (! $handover instanceof CustodyHandover) {
+            return null;
+        }
+
+        $line = $handover->lines->first(fn ($line): bool => strtoupper((string) ($line->currency?->code ?? '')) === 'LYD');
+
+        return $line?->amount;
+    }
+
+    private static function movementMoney(mixed $value, int $decimals): string
+    {
+        if ($value === null || $value === '') {
+            return '—';
+        }
+
+        return number_format((float) $value, $decimals, '.', ',');
+    }
+
+    private static function openDayDealTotal(string $column): string
+    {
+        $day = WorkDay::current();
+
+        if (! $day instanceof WorkDay) {
+            return '0.000';
+        }
+
+        $sum = ExchangeDeal::query()
+            ->where('work_day_id', $day->id)
+            ->where('status', '!=', DealStatus::Cancelled->value)
+            ->sum($column);
+
+        return number_format((float) $sum, 3, '.', ',');
     }
 
     private static function numericValue(mixed $value): float

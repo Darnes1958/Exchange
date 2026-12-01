@@ -98,7 +98,7 @@ class MainVaultResource extends Resource
                         ->hiddenLabel()
                         ->allowHtml()
                         ->options(fn (): array => Currency::query()
-                            ->orderBy('code')
+                            ->orderBy('id')
                             ->get()
                             ->mapWithKeys(fn (Currency $currency): array => [
                                 $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),

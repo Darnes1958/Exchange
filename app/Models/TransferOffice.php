@@ -4,13 +4,14 @@ namespace App\Models;
 
 use App\Support\OpeningPhase;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TransferOffice extends CompanyModel
 {
     protected $fillable = [
         'name',
-        'city',
+        'city_id',
         'opening_balance',
         'cost_price',
     ];
@@ -87,6 +88,11 @@ class TransferOffice extends CompanyModel
         }
 
         $office->cost_price = $office->getOriginal('cost_price');
+    }
+
+    public function city(): BelongsTo
+    {
+        return $this->belongsTo(City::class);
     }
 
     public function transfers(): HasMany

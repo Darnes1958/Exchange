@@ -7,7 +7,11 @@ use App\Enums\DailyMovementPrefix;
 use App\Enums\UserRole;
 use App\Filament\Concerns\ExceptCashiers;
 use App\Filament\Resources\DailyMovements\Pages\ListDailyMovements;
+use App\Models\CustodyHandover;
 use App\Models\DailyMovement;
+use App\Models\ExchangeDeal;
+use App\Models\ExternalBankMovement;
+use App\Models\ExternalTransfer;
 use App\Models\User;
 use App\Models\WorkDay;
 use Filament\Resources\Resource;
@@ -17,6 +21,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Facades\Auth;
 
 class DailyMovementResource extends Resource
@@ -59,7 +64,7 @@ class DailyMovementResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        $query = parent::getEloquentQuery()->with(['workDay', 'branch', 'cashierVault']);
+        $query = static::prepareJournalQuery(parent::getEloquentQuery());
         $user = Auth::user();
 
         if ($user instanceof User && $user->role === UserRole::Admin && filled($user->branch_id)) {
@@ -103,6 +108,14 @@ class DailyMovementResource extends Resource
         return [
             TextColumn::make('serial')
                 ->label('الحركة')
+                ->badge()
+                ->color(function (DailyMovement $record): string {
+                    $prefix = $record->prefix instanceof DailyMovementPrefix
+                        ? $record->prefix
+                        : DailyMovementPrefix::tryFrom((string) $record->prefix);
+
+                    return $prefix === DailyMovementPrefix::Manager ? 'warning' : 'info';
+                })
                 ->searchable()
                 ->sortable(),
             TextColumn::make('user_name')
@@ -120,6 +133,10 @@ class DailyMovementResource extends Resource
                 ->label('البيان')
                 ->searchable()
                 ->wrap(),
+            TextColumn::make('currency_flag')
+                ->label('العملة')
+                ->html()
+                ->state(fn (DailyMovement $record): string => $record->currencyFlagHtml()),
             TextColumn::make('amount')
                 ->label('المبلغ')
                 ->numeric(decimalPlaces: 3)
@@ -128,6 +145,23 @@ class DailyMovementResource extends Resource
                 ->label('الوقت')
                 ->dateTime('Y-m-d H:i:s'),
         ];
+    }
+
+    public static function prepareJournalQuery(Builder $query): Builder
+    {
+        return $query->with([
+            'workDay',
+            'branch',
+            'cashierVault',
+            'movable' => function (MorphTo $morphTo): void {
+                $morphTo->morphWith([
+                    ExchangeDeal::class => ['currency'],
+                    ExternalTransfer::class => ['currency'],
+                    ExternalBankMovement::class => ['currency'],
+                    CustodyHandover::class => ['lines.currency'],
+                ]);
+            },
+        ]);
     }
 
     public static function getPages(): array

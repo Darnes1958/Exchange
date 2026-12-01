@@ -57,4 +57,56 @@ class DailyMovement extends CompanyModel
     {
         return $this->morphTo();
     }
+
+    /**
+     * عملة الحركة كما تظهر في اليومية: العملة الأجنبية للصرف والحوالة والحساب الخارجي،
+     * وعملات العهدة كلها، والدينار لما عداها، والدولار عند سحب الفيزا.
+     *
+     * @return list<string>
+     */
+    public function currencyCodes(): array
+    {
+        $movable = $this->movable;
+
+        if ($movable instanceof ExchangeDeal || $movable instanceof ExternalTransfer || $movable instanceof ExternalBankMovement || $movable instanceof Voucher) {
+            $movable->loadMissing('currency');
+            $code = strtoupper(trim((string) ($movable->currency?->code ?? '')));
+
+            return $code !== '' ? [$code] : [];
+        }
+
+        if ($movable instanceof CustodyHandover) {
+            $movable->loadMissing('lines.currency');
+
+            return $movable->lines
+                ->map(fn (CustodyHandoverLine $line): string => strtoupper(trim((string) ($line->currency?->code ?? ''))))
+                ->filter(fn (string $code): bool => $code !== '')
+                ->unique()
+                ->values()
+                ->all();
+        }
+
+        if ($movable instanceof VisaCard) {
+            return [$this->kind === DailyMovementKind::VisaWithdrawal ? 'USD' : 'LYD'];
+        }
+
+        if ($movable instanceof InternalTransfer) {
+            return ['LYD'];
+        }
+
+        return [];
+    }
+
+    public function currencyFlagHtml(): string
+    {
+        $codes = $this->currencyCodes();
+
+        if ($codes === []) {
+            return '—';
+        }
+
+        return '<span style="display:inline-flex;align-items:center;gap:0.5rem;">'.collect($codes)
+            ->map(fn (string $code): string => Currency::flagMarkup($code))
+            ->implode('').'</span>';
+    }
 }

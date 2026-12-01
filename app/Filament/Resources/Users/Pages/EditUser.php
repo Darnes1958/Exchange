@@ -16,4 +16,19 @@ class EditUser extends EditRecord
             DeleteAction::make(),
         ];
     }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        $data = UserResource::lockToCurrentCompany($data);
+
+        if (! UserResource::canResetUserPasswords()) {
+            unset($data['password']);
+        }
+
+        return $data;
+    }
 }

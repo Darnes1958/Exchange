@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Enums\UserRole;
+use App\Filament\Resources\Customers\CustomerResource;
+use App\Filament\Resources\Customers\Pages\CreateCustomer;
 use App\Models\Branch;
 use App\Models\CompanySetting;
 use App\Models\Customer;
@@ -14,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class CustomerBalanceTest extends TestCase
@@ -109,12 +112,21 @@ class CustomerBalanceTest extends TestCase
         ]);
 
         $this->assertEquals(-25.0, (float) $balance->current_balance);
+        $customer->load('balances.currency');
+        $summary = CustomerResource::balancesSummary($customer);
+        $this->assertStringContainsString('-25.000', $summary);
+        $this->assertStringContainsString('color:#dc2626', $summary);
 
         $balance->current_balance = 4;
         $balance->save();
         $balance->refresh();
         $this->assertEquals(4.0, (float) $balance->current_balance);
         $this->assertEquals(-25.0, (float) $balance->opening_balance);
+        $customer->unsetRelation('balances');
+        $customer->load('balances.currency');
+        $positiveSummary = CustomerResource::balancesSummary($customer);
+        $this->assertStringContainsString('4.000', $positiveSummary);
+        $this->assertStringNotContainsString('color:#dc2626', $positiveSummary);
 
         $balance->opening_balance = 10;
         $balance->save();
@@ -147,5 +159,85 @@ class CustomerBalanceTest extends TestCase
         } catch (ValidationException $exception) {
             $this->assertStringContainsString('الزبون العام', collect($exception->errors())->flatten()->first());
         }
+    }
+
+    public function test_customer_create_after_the_opening_phase_keeps_only_identity_fields_and_stores_zero_lyd(): void
+    {
+        CompanySetting::query()->create([
+            'branch_mode' => 'single',
+            'opening_phase' => true,
+        ]);
+        Branch::query()->create(['name' => 'الفرع الرئيسي', 'is_active' => true]);
+
+        $admin = User::factory()->create([
+            'role' => UserRole::Admin,
+            'company' => 'sqlite',
+        ]);
+        $general = User::factory()->create([
+            'role' => UserRole::SupperAdmin,
+            'company' => 'sqlite',
+        ]);
+
+        $lydId = DB::table('currencies')->insertGetId([
+            'code' => 'LYD',
+            'name' => 'دينار ليبي',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $usdId = DB::table('currencies')->insertGetId([
+            'code' => 'USD',
+            'name' => 'دولار',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($admin);
+
+        Livewire::test(CreateCustomer::class)
+            ->assertFormFieldVisible('balances')
+            ->fillForm([
+                'name' => 'أثناء المرحلة',
+                'phone' => '092',
+                'balances' => [
+                    [
+                        'currency_id' => $usdId,
+                        'opening_balance' => 5,
+                    ],
+                ],
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $duringPhase = Customer::query()->where('name', 'أثناء المرحلة')->first();
+        $this->assertNotNull($duringPhase);
+        $this->assertSame(1, $duringPhase->balances()->count());
+        $this->assertSame((int) $usdId, (int) $duringPhase->balances()->value('currency_id'));
+
+        $this->actingAs($general);
+        OpeningPhase::close($general);
+        $this->actingAs($admin);
+
+        Livewire::test(CreateCustomer::class)
+            ->assertFormFieldHidden('balances')
+            ->fillForm([
+                'name' => 'سالم',
+                'phone' => '0910000000',
+                'notes' => 'ملاحظة',
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $customer = Customer::query()->where('name', 'سالم')->first();
+        $this->assertNotNull($customer);
+        $this->assertSame('0910000000', $customer->phone);
+        $this->assertSame('ملاحظة', $customer->notes);
+        $this->assertSame(1, $customer->balances()->count());
+
+        $balance = $customer->balances()->first();
+        $this->assertSame((int) $lydId, (int) $balance->currency_id);
+        $this->assertEquals(0.0, (float) $balance->opening_balance);
+        $this->assertEquals(0.0, (float) $balance->current_balance);
     }
 }

@@ -20,6 +20,7 @@ use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -101,7 +102,13 @@ class CustomerResource extends Resource
                 ->deletable(fn (): bool => static::canAdjustCarriedBalance())
                 ->reorderable(false)
                 ->columnSpanFull()
-                ->visible(fn (?Customer $record): bool => ! ($record instanceof Customer && $record->is_general))
+                ->visible(function (?Customer $record, string $operation): bool {
+                    if ($record instanceof Customer && $record->is_general) {
+                        return false;
+                    }
+
+                    return $operation !== 'create' || static::canAdjustCarriedBalance();
+                })
                 ->table([
                     TableColumn::make('العملة')->markAsRequired(),
                     TableColumn::make('الرصيد المنقول'),
@@ -113,7 +120,7 @@ class CustomerResource extends Resource
                         ->hiddenLabel()
                         ->allowHtml()
                         ->options(fn (): array => Currency::query()
-                            ->orderBy('code')
+                            ->orderBy('id')
                             ->get()
                             ->mapWithKeys(fn (Currency $currency): array => [
                                 $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
@@ -127,6 +134,7 @@ class CustomerResource extends Resource
                         ->hiddenLabel()
                         ->numeric()
                         ->default(0)
+                        ->extraInputAttributes(fn (Get $get): array => static::negativeAmountAttributes($get('opening_balance')))
                         ->disabled(fn (string $operation): bool => $operation === 'view' || ! static::canAdjustCarriedBalance())
                         ->dehydrated(fn (string $operation): bool => $operation !== 'view' && static::canAdjustCarriedBalance())
                         ->required(fn (string $operation): bool => $operation !== 'view' && static::canAdjustCarriedBalance()),
@@ -136,7 +144,8 @@ class CustomerResource extends Resource
                         ->numeric()
                         ->disabled()
                         ->dehydrated(false)
-                        ->default(0),
+                        ->default(0)
+                        ->extraInputAttributes(fn (Get $get): array => static::negativeAmountAttributes($get('current_balance'))),
                 ]),
         ]);
     }
@@ -150,15 +159,8 @@ class CustomerResource extends Resource
                 TextColumn::make('phone')->label('الهاتف')->searchable(),
                 TextColumn::make('balances_summary')
                     ->label('الرصيد الحالي')
-                    ->state(function (Customer $record): string {
-                        if ($record->balances->isEmpty()) {
-                            return '—';
-                        }
-
-                        return $record->balances
-                            ->map(fn (CustomerBalance $balance): string => trim(($balance->currency?->code ?? '').' '.number_format((float) $balance->current_balance, 3, '.', '')))
-                            ->implode(' · ');
-                    }),
+                    ->html()
+                    ->state(fn (Customer $record): string => static::balancesSummary($record)),
                 TextColumn::make('is_general')
                     ->label('النوع')
                     ->formatStateUsing(fn (bool $state): string => $state ? 'عام — سداد كامل' : 'معاملات'),
@@ -171,6 +173,38 @@ class CustomerResource extends Resource
                 EditAction::make(),
                 static::cancelAction(),
             ]);
+    }
+
+    public static function balancesSummary(Customer $record): string
+    {
+        if ($record->balances->isEmpty()) {
+            return '—';
+        }
+
+        return $record->balances
+            ->map(function (CustomerBalance $balance): string {
+                $formatted = number_format((float) $balance->current_balance, 3, '.', '');
+                $text = e(trim(($balance->currency?->code ?? '').' '.$formatted));
+
+                if (! str_starts_with($formatted, '-')) {
+                    return $text;
+                }
+
+                return '<span style="color:#dc2626;font-weight:600;">'.$text.'</span>';
+            })
+            ->implode(' · ');
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected static function negativeAmountAttributes(mixed $value): array
+    {
+        if (! is_numeric($value) || ! str_starts_with(number_format((float) $value, 3, '.', ''), '-')) {
+            return [];
+        }
+
+        return ['style' => 'color:#dc2626 !important;font-weight:600'];
     }
 
     protected static function canAdjustCarriedBalance(): bool

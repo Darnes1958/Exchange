@@ -2,12 +2,13 @@
 
 namespace App\Filament\Resources\Companies;
 
-use App\Filament\Concerns\ExceptCashiers;
+use App\Enums\UserRole;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\Companies\Pages\EditCompany;
 use App\Filament\Resources\Companies\Pages\ListCompanies;
 use App\Filament\Resources\Companies\Pages\ViewCompany;
 use App\Models\Company;
+use App\Models\User;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Toggle;
@@ -16,11 +17,11 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
 
 class CompanyResource extends Resource
 {
-    use ExceptCashiers;
-
     protected static ?string $model = Company::class;
 
     protected static ?string $navigationLabel = 'الشركات';
@@ -35,9 +36,47 @@ class CompanyResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
+    public static function canAccess(): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User
+            && in_array($user->role, [UserRole::Prog, UserRole::SupperAdmin], true);
+    }
+
     public static function canCreate(): bool
     {
         return false;
+    }
+
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery();
+        $company = static::currentCompanyConnection();
+
+        if ($company === null) {
+            return $query->whereRaw('0 = 1');
+        }
+
+        return $query->where('connection_name', $company);
+    }
+
+    public static function currentCompanyConnection(): ?string
+    {
+        $user = Auth::user();
+
+        if (! $user instanceof User || blank($user->company)) {
+            return null;
+        }
+
+        return (string) $user->company;
+    }
+
+    public static function showsConnectionDetails(): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User && $user->role === UserRole::Prog;
     }
 
     public static function form(Schema $schema): Schema
@@ -50,11 +89,13 @@ class CompanyResource extends Resource
             TextInput::make('connection_name')
                 ->label('اسم الاتصال')
                 ->disabled()
-                ->dehydrated(false),
+                ->dehydrated(false)
+                ->visible(fn (): bool => static::showsConnectionDetails()),
             TextInput::make('database_name')
                 ->label('قاعدة البيانات')
                 ->disabled()
-                ->dehydrated(false),
+                ->dehydrated(false)
+                ->visible(fn (): bool => static::showsConnectionDetails()),
             Toggle::make('is_active')
                 ->label('نشطة')
                 ->default(true),
@@ -66,8 +107,12 @@ class CompanyResource extends Resource
         return $table
             ->columns([
                 TextColumn::make('name')->label('اسم الشركة')->searchable(),
-                TextColumn::make('connection_name')->label('الاتصال'),
-                TextColumn::make('database_name')->label('قاعدة البيانات'),
+                TextColumn::make('connection_name')
+                    ->label('الاتصال')
+                    ->visible(fn (): bool => static::showsConnectionDetails()),
+                TextColumn::make('database_name')
+                    ->label('قاعدة البيانات')
+                    ->visible(fn (): bool => static::showsConnectionDetails()),
                 IconColumn::make('is_active')->label('نشطة')->boolean(),
             ])
             ->recordActions([
