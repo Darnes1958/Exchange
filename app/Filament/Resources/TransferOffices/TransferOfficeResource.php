@@ -40,7 +40,7 @@ class TransferOfficeResource extends Resource
 
     protected static ?int $navigationSort = 4;
 
-    protected static ?int $cashierNavigationSort = 4;
+    protected static ?int $cashierNavigationSort = 24;
 
     public static function canDelete(Model $record): bool
     {

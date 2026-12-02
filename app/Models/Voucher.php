@@ -18,6 +18,7 @@ use Illuminate\Validation\ValidationException;
 class Voucher extends CompanyModel
 {
     use HasDailyMovements;
+
     protected $fillable = [
         'type',
         'customer_id',
@@ -99,6 +100,14 @@ class Voucher extends CompanyModel
 
     private function applyLydCounterpart(): void
     {
+        $amount = number_format((float) $this->amount, 3, '.', '');
+
+        if (blank($this->exchange_deal_id)) {
+            $this->forceLibyanDinar($amount);
+
+            return;
+        }
+
         $currency = Currency::query()->find($this->currency_id);
 
         if (! $currency instanceof Currency) {
@@ -106,8 +115,6 @@ class Voucher extends CompanyModel
                 'currency_id' => 'حدد العملة.',
             ]);
         }
-
-        $amount = number_format((float) $this->amount, 3, '.', '');
 
         if ($currency->isLibyanDinar()) {
             $this->rate = '1.000000';
@@ -126,6 +133,21 @@ class Voucher extends CompanyModel
 
         $this->rate = $rate;
         $this->lyd_amount = number_format((float) $amount * (float) $rate, 3, '.', '');
+    }
+
+    private function forceLibyanDinar(string $amount): void
+    {
+        $lyd = Currency::query()->where('code', 'LYD')->first();
+
+        if (! $lyd instanceof Currency) {
+            throw ValidationException::withMessages([
+                'amount' => 'لا توجد عملة الدينار الليبي.',
+            ]);
+        }
+
+        $this->currency_id = $lyd->id;
+        $this->rate = '1.000000';
+        $this->lyd_amount = $amount;
     }
 
     private function postBalance(bool $reverse = false): void

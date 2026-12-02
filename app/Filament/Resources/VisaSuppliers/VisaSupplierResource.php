@@ -36,7 +36,7 @@ class VisaSupplierResource extends Resource
 
     protected static ?int $navigationSort = 2;
 
-    protected static ?int $cashierNavigationSort = 2;
+    protected static ?int $cashierNavigationSort = 22;
 
     public static function canEdit(Model $record): bool
     {

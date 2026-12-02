@@ -143,6 +143,7 @@ class CashierSellScreenMovementsTest extends TestCase
             'opening_phase' => false,
         ]);
         $branch = Branch::query()->create(['name' => 'الفرع', 'is_active' => true]);
+        Currency::query()->create(['code' => 'LYD', 'name' => 'دينار ليبي', 'is_active' => true]);
         $usd = Currency::query()->create(['code' => 'USD', 'name' => 'دولار', 'is_active' => true]);
         $customer = new Customer;
         $customer->forceFill(['name' => 'سالم', 'is_general' => false])->save();

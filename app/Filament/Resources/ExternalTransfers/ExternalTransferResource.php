@@ -7,6 +7,7 @@ use App\Enums\InternalTransferSettlement;
 use App\Enums\InternalTransferStatus;
 use App\Enums\UserRole;
 use App\Filament\Concerns\CashiersOnly;
+use App\Filament\Concerns\CashierTopLevelNavigation;
 use App\Filament\Resources\ExternalTransfers\Pages\CreateExternalTransfer;
 use App\Filament\Resources\ExternalTransfers\Pages\EditExternalTransfer;
 use App\Filament\Resources\ExternalTransfers\Pages\ListExternalTransfers;
@@ -33,6 +34,7 @@ use Illuminate\Validation\ValidationException;
 class ExternalTransferResource extends Resource
 {
     use CashiersOnly;
+    use CashierTopLevelNavigation;
 
     protected static ?string $model = ExternalTransfer::class;
 
@@ -47,6 +49,8 @@ class ExternalTransferResource extends Resource
     protected static string|\UnitEnum|null $navigationGroup = 'الحوالات';
 
     protected static ?int $navigationSort = 2;
+
+    protected static ?int $cashierNavigationSort = 3;
 
     public static function canEdit(Model $record): bool
     {

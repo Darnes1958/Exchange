@@ -90,34 +90,32 @@ class VoucherBalanceTest extends TestCase
         ])->save();
     }
 
-    public function test_customer_balance_follows_the_dinar_equivalent_of_the_voucher(): void
+    public function test_manual_vouchers_are_always_in_libyan_dinar(): void
     {
-        $voucher = $this->voucher(VoucherType::Receipt, $this->usd->id, 10, 5.5);
+        $voucher = $this->voucher(VoucherType::Receipt, 10);
 
-        $this->assertEqualsWithDelta(55, (float) $voucher->lyd_amount, 0.001);
-        $this->assertEqualsWithDelta(5.5, (float) $voucher->rate, 0.000001);
-        $this->assertEqualsWithDelta(-55, $this->balance(), 0.001);
+        $this->assertSame($this->lyd->id, (int) $voucher->currency_id);
+        $this->assertEqualsWithDelta(1, (float) $voucher->rate, 0.000001);
+        $this->assertEqualsWithDelta(10, (float) $voucher->lyd_amount, 0.001);
+        $this->assertEqualsWithDelta(-10, $this->balance(), 0.001);
         $this->assertSame(1, CustomerBalance::query()->where('customer_id', $this->customer->id)->count());
         $this->assertSame($this->lyd->id, (int) CustomerBalance::query()->value('currency_id'));
 
-        $voucher->fill([
-            'amount' => 4,
-            'rate' => 5,
-        ])->save();
+        $forced = $this->voucher(VoucherType::Receipt, 20, $this->usd->id, 5.5);
+        $this->assertSame($this->lyd->id, (int) $forced->currency_id);
+        $this->assertEqualsWithDelta(1, (float) $forced->rate, 0.000001);
+        $this->assertEqualsWithDelta(20, (float) $forced->lyd_amount, 0.001);
+        $this->assertEqualsWithDelta(-30, $this->balance(), 0.001);
 
-        $this->assertEqualsWithDelta(20, (float) $voucher->fresh()->lyd_amount, 0.001);
-        $this->assertEqualsWithDelta(-20, $this->balance(), 0.001);
+        $voucher->fill(['amount' => 4])->save();
+        $this->assertEqualsWithDelta(4, (float) $voucher->fresh()->lyd_amount, 0.001);
+        $this->assertEqualsWithDelta(-24, $this->balance(), 0.001);
 
         $voucher->fill(['type' => VoucherType::Payment])->save();
-        $this->assertEqualsWithDelta(20, $this->balance(), 0.001);
+        $this->assertEqualsWithDelta(-16, $this->balance(), 0.001);
 
-        $lydVoucher = $this->voucher(VoucherType::Receipt, $this->lyd->id, 12, 9);
-        $this->assertEqualsWithDelta(1, (float) $lydVoucher->rate, 0.000001);
-        $this->assertEqualsWithDelta(12, (float) $lydVoucher->lyd_amount, 0.001);
-        $this->assertEqualsWithDelta(8, $this->balance(), 0.001);
-
+        $forced->delete();
         $voucher->delete();
-        $lydVoucher->delete();
         $this->assertEqualsWithDelta(0, $this->balance(), 0.001);
 
         $general = new Customer;
@@ -129,32 +127,38 @@ class VoucherBalanceTest extends TestCase
         Voucher::query()->create([
             'type' => VoucherType::Receipt,
             'customer_id' => $general->id,
-            'currency_id' => $this->usd->id,
             'amount' => 10,
-            'rate' => 5,
             'voucher_date' => now()->toDateString(),
         ]);
 
         $this->assertSame(0, CustomerBalance::query()->where('customer_id', $general->id)->count());
 
         try {
-            $this->voucher(VoucherType::Receipt, $this->usd->id, 3, 0);
-            $this->fail('السعر الأجنبي مطلوب.');
+            Voucher::query()->create([
+                'type' => VoucherType::Receipt,
+                'customer_id' => $this->customer->id,
+                'currency_id' => $this->usd->id,
+                'amount' => 3,
+                'rate' => 0,
+                'exchange_deal_id' => 9,
+                'voucher_date' => now()->toDateString(),
+            ]);
+            $this->fail('السعر الأجنبي مطلوب لإيصال مرتبط بعملية.');
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('rate', $exception->errors());
         }
     }
 
-    private function voucher(VoucherType $type, int $currencyId, float $amount, float $rate): Voucher
+    private function voucher(VoucherType $type, float $amount, ?int $currencyId = null, float $rate = 1): Voucher
     {
-        return Voucher::query()->create([
+        return Voucher::query()->create(array_filter([
             'type' => $type,
             'customer_id' => $this->customer->id,
             'currency_id' => $currencyId,
             'amount' => $amount,
-            'rate' => $rate,
+            'rate' => $currencyId ? $rate : null,
             'voucher_date' => now()->toDateString(),
-        ]);
+        ], fn (mixed $value): bool => $value !== null));
     }
 
     private function balance(): float

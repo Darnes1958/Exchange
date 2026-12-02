@@ -36,7 +36,7 @@ class CityResource extends Resource
 
     protected static ?int $navigationSort = 5;
 
-    protected static ?int $cashierNavigationSort = 6;
+    protected static ?int $cashierNavigationSort = 26;
 
     public static function canDelete(Model $record): bool
     {

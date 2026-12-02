@@ -7,6 +7,7 @@ use App\Enums\InternalTransferSettlement;
 use App\Enums\InternalTransferStatus;
 use App\Enums\UserRole;
 use App\Filament\Concerns\CashiersOnly;
+use App\Filament\Concerns\CashierTopLevelNavigation;
 use App\Filament\Resources\InternalTransfers\Pages\CreateInternalTransfer;
 use App\Filament\Resources\InternalTransfers\Pages\EditInternalTransfer;
 use App\Filament\Resources\InternalTransfers\Pages\ListInternalTransfers;
@@ -33,6 +34,7 @@ use Illuminate\Validation\ValidationException;
 class InternalTransferResource extends Resource
 {
     use CashiersOnly;
+    use CashierTopLevelNavigation;
 
     protected static ?string $model = InternalTransfer::class;
 
@@ -47,6 +49,8 @@ class InternalTransferResource extends Resource
     protected static string|\UnitEnum|null $navigationGroup = 'الحوالات';
 
     protected static ?int $navigationSort = 1;
+
+    protected static ?int $cashierNavigationSort = 2;
 
     public static function canEdit(Model $record): bool
     {

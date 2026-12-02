@@ -10,7 +10,6 @@ use App\Enums\VoucherType;
 use App\Enums\WorkDayStatus;
 use App\Filament\Resources\DailyMovements\Pages\ListDailyMovements;
 use App\Filament\Resources\Vouchers\Pages\CreateVoucher;
-use Filament\Notifications\Notification;
 use App\Models\Branch;
 use App\Models\CashierVault;
 use App\Models\CashierVaultBalance;
@@ -23,6 +22,7 @@ use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Models\WorkDay;
+use Filament\Notifications\Notification;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
@@ -172,7 +172,7 @@ class VoucherVaultTest extends TestCase
         ]);
         $held = new CashierVaultBalance;
         $held->cashier_vault_id = $cashierVault->id;
-        $held->currency_id = $usd->id;
+        $held->currency_id = $lyd->id;
         $held->current_balance = '20.000';
         $held->save();
         WorkDay::query()->create([
@@ -185,24 +185,21 @@ class VoucherVaultTest extends TestCase
         $receipt = Voucher::query()->create([
             'type' => VoucherType::Receipt,
             'customer_id' => $customer->id,
-            'currency_id' => $usd->id,
             'amount' => 10,
-            'rate' => 5,
             'voucher_date' => now()->toDateString(),
         ]);
 
         $this->assertSame($cashierVault->id, (int) $receipt->cashier_vault_id);
-        $this->assertEquals(30.0, $this->cashierUsd($cashierVault->id, $usd->id));
-        $receipt->fill(['amount' => 4, 'rate' => 5])->save();
-        $this->assertEquals(24.0, $this->cashierUsd($cashierVault->id, $usd->id));
+        $this->assertSame($lyd->id, (int) $receipt->currency_id);
+        $this->assertEquals(30.0, $this->cashierUsd($cashierVault->id, $lyd->id));
+        $receipt->fill(['amount' => 4])->save();
+        $this->assertEquals(24.0, $this->cashierUsd($cashierVault->id, $lyd->id));
 
         try {
             Voucher::query()->create([
                 'type' => VoucherType::Payment,
                 'customer_id' => $customer->id,
-                'currency_id' => $usd->id,
                 'amount' => 100,
-                'rate' => 5,
                 'voucher_date' => now()->toDateString(),
             ]);
             $this->fail('الدفع الذي يتجاوز الرصيد يجب أن يُرفض.');
@@ -210,9 +207,9 @@ class VoucherVaultTest extends TestCase
             $this->assertArrayHasKey('amount', $exception->errors());
         }
 
-        $this->assertEquals(24.0, $this->cashierUsd($cashierVault->id, $usd->id));
+        $this->assertEquals(24.0, $this->cashierUsd($cashierVault->id, $lyd->id));
         $receipt->delete();
-        $this->assertEquals(20.0, $this->cashierUsd($cashierVault->id, $usd->id));
+        $this->assertEquals(20.0, $this->cashierUsd($cashierVault->id, $lyd->id));
 
         $linked = Voucher::query()->create([
             'type' => VoucherType::Receipt,
@@ -223,7 +220,7 @@ class VoucherVaultTest extends TestCase
             'exchange_deal_id' => 99,
             'voucher_date' => now()->toDateString(),
         ]);
-        $this->assertEquals(20.0, $this->cashierUsd($cashierVault->id, $usd->id));
+        $this->assertEquals(20.0, $this->cashierUsd($cashierVault->id, $lyd->id));
         $this->assertNull($linked->cashier_vault_id);
 
         $this->actingAs($manager);
@@ -294,7 +291,6 @@ class VoucherVaultTest extends TestCase
             ->fillForm([
                 'type' => VoucherType::Payment->value,
                 'customer_id' => $customer->id,
-                'currency_id' => $lyd->id,
                 'amount' => 25,
                 'voucher_date' => now()->toDateString(),
             ])

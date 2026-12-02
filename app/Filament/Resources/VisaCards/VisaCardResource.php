@@ -5,6 +5,7 @@ namespace App\Filament\Resources\VisaCards;
 use App\Enums\UserRole;
 use App\Enums\VisaCardSettlement;
 use App\Enums\VisaCardStage;
+use App\Filament\Concerns\CashierTopLevelNavigation;
 use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\VisaCards\Pages\CreateVisaCard;
@@ -34,6 +35,8 @@ use Illuminate\Validation\ValidationException;
 
 class VisaCardResource extends Resource
 {
+    use CashierTopLevelNavigation;
+
     protected static ?string $model = VisaCard::class;
 
     protected static ?string $navigationLabel = 'بطاقات الفيزا';
@@ -47,6 +50,8 @@ class VisaCardResource extends Resource
     protected static string|\UnitEnum|null $navigationGroup = 'البطاقات';
 
     protected static ?int $navigationSort = 3;
+
+    protected static ?int $cashierNavigationSort = 4;
 
     public static function canCreate(): bool
     {

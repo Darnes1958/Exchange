@@ -50,7 +50,7 @@ class ExternalOfficeResource extends Resource
 
     protected static ?int $navigationSort = 3;
 
-    protected static ?int $cashierNavigationSort = 5;
+    protected static ?int $cashierNavigationSort = 25;
 
     public static function canDelete(Model $record): bool
     {

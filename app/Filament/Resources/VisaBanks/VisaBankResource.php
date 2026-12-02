@@ -38,7 +38,7 @@ class VisaBankResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
-    protected static ?int $cashierNavigationSort = 3;
+    protected static ?int $cashierNavigationSort = 23;
 
     public static function canDelete(Model $record): bool
     {

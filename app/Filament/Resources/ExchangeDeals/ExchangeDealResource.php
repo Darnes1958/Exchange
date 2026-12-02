@@ -7,6 +7,7 @@ use App\Enums\DealPayment;
 use App\Enums\DealStatus;
 use App\Enums\TradeSide;
 use App\Enums\UserRole;
+use App\Filament\Concerns\CashierTopLevelNavigation;
 use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\Customers\CustomerResource;
@@ -22,8 +23,8 @@ use App\Models\CustodyHandover;
 use App\Models\Customer;
 use App\Models\DailyMovement;
 use App\Models\ExchangeDeal;
-use App\Models\Voucher;
 use App\Models\User;
+use App\Models\Voucher;
 use App\Models\WorkDay;
 use App\Services\ExchangeTradeService;
 use App\Support\Numbers;
@@ -52,6 +53,8 @@ use Illuminate\Validation\ValidationException;
 
 class ExchangeDealResource extends Resource
 {
+    use CashierTopLevelNavigation;
+
     protected static ?string $model = ExchangeDeal::class;
 
     protected static ?string $navigationLabel = 'البيع والشراء';
@@ -65,6 +68,8 @@ class ExchangeDealResource extends Resource
     protected static string|\UnitEnum|null $navigationGroup = 'الصرافة';
 
     protected static ?int $navigationSort = 1;
+
+    protected static ?int $cashierNavigationSort = 1;
 
     public static function canCreate(): bool
     {

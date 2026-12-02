@@ -63,7 +63,7 @@ class CashierVoucherAccessTest extends TestCase
 
         $this->actingAs($cashier);
         $this->assertTrue(VoucherResource::canAccess());
-        $this->assertSame('الصرافة', VoucherResource::getNavigationGroup());
+        $this->assertNull(VoucherResource::getNavigationGroup());
 
         Livewire::test(ListVouchers::class)
             ->assertSuccessful()
@@ -72,7 +72,9 @@ class CashierVoucherAccessTest extends TestCase
         Livewire::test(CreateVoucher::class)
             ->assertSuccessful()
             ->assertSee('قبض')
-            ->assertSee('دفع');
+            ->assertSee('دفع')
+            ->assertSee('المبلغ بالدينار')
+            ->assertDontSee('المقابل بالدينار');
 
         $this->actingAs($manager);
         $this->assertTrue(VoucherResource::canAccess());

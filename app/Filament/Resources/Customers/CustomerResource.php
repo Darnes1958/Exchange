@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Customers;
 
 use App\Filament\Concerns\ShowsInCashierDataLists;
 use App\Filament\Forms\TextInput;
+use App\Filament\Pages\CustomerMovementReport;
 use App\Filament\Resources\Customers\Pages\CreateCustomer;
 use App\Filament\Resources\Customers\Pages\EditCustomer;
 use App\Filament\Resources\Customers\Pages\ListCustomers;
@@ -12,6 +13,7 @@ use App\Models\Currency;
 use App\Models\Customer;
 use App\Models\CustomerBalance;
 use App\Support\OpeningPhase;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -45,7 +47,7 @@ class CustomerResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
-    protected static ?int $cashierNavigationSort = 1;
+    protected static ?int $cashierNavigationSort = 21;
 
     public static function canEdit(Model $record): bool
     {
@@ -58,6 +60,15 @@ class CustomerResource extends Resource
             && (int) $record->id !== 1
             && ! $record->is_general
             && ! $record->hasTransactions();
+    }
+
+    public static function statementAction(): Action
+    {
+        return Action::make('statement')
+            ->label('الحركة')
+            ->icon('heroicon-o-document-chart-bar')
+            ->url(fn (Customer $record): string => CustomerMovementReport::urlFor($record))
+            ->visible(fn (Customer $record): bool => ! $record->is_general);
     }
 
     public static function cancelAction(): DeleteAction
@@ -171,6 +182,7 @@ class CustomerResource extends Resource
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),
+                static::statementAction(),
                 static::cancelAction(),
             ]);
     }
