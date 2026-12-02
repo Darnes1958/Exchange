@@ -8,6 +8,7 @@ use App\Enums\VoucherType;
 use App\Models\Concerns\HasDailyMovements;
 use App\Services\CustomerBalanceLedger;
 use App\Services\DailyMovementService;
+use App\Services\VoucherCash;
 use App\Support\OpeningPhase;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
@@ -60,10 +61,12 @@ class Voucher extends CompanyModel
         static::saving(function (Voucher $voucher): void {
             OpeningPhase::assertOperationsAllowed();
             $voucher->applyLydCounterpart();
+            VoucherCash::prepare($voucher);
         });
 
         static::created(function (Voucher $voucher): void {
             $voucher->postBalance();
+            VoucherCash::apply($voucher);
             $voucher->syncJournal();
         });
 
@@ -78,11 +81,18 @@ class Voucher extends CompanyModel
                 $voucher->postBalance();
             }
 
+            VoucherCash::sync($voucher);
+
             $voucher->syncJournal();
+        });
+
+        static::deleting(function (Voucher $voucher): void {
+            VoucherCash::assertReversal($voucher);
         });
 
         static::deleted(function (Voucher $voucher): void {
             $voucher->postBalance(reverse: true);
+            VoucherCash::apply($voucher, reverse: true);
             $voucher->removeJournal();
         });
     }
@@ -147,22 +157,55 @@ class Voucher extends CompanyModel
 
         $user = Auth::user();
         $day = WorkDay::current();
-        $vault = $user instanceof User && $user->role === UserRole::Cashier
-            ? CashierVault::query()->where('user_id', $user->id)->where('is_active', true)->first()
-            : null;
 
-        if (! $user instanceof User || ! $day instanceof WorkDay || ! $vault instanceof CashierVault) {
+        if (! $user instanceof User || ! $day instanceof WorkDay) {
             return;
         }
 
-        DailyMovementService::recordCashier(
+        if ($user->role === UserRole::Cashier) {
+            $vaultId = $this->getAttribute('cashier_vault_id');
+            $vault = filled($vaultId)
+                ? CashierVault::query()->whereKey($vaultId)->where('is_active', true)->first()
+                : CashierVault::query()->where('user_id', $user->id)->where('is_active', true)->first();
+
+            if (! $vault instanceof CashierVault) {
+                return;
+            }
+
+            DailyMovementService::recordCashier(
+                $day,
+                $user,
+                $vault,
+                $this,
+                $this->journalKind(),
+                $this->journalTitle(),
+                $this->lyd_amount,
+            );
+
+            return;
+        }
+
+        $branchId = $user->branch_id ? (int) $user->branch_id : null;
+        $mainVaultId = $this->getAttribute('main_vault_id');
+
+        if (filled($mainVaultId)) {
+            $mainBranchId = MainVault::query()->whereKey($mainVaultId)->value('branch_id');
+            $branchId = $mainBranchId ? (int) $mainBranchId : $branchId;
+        }
+
+        if ($branchId === null && CompanySetting::hidesBranchChoice()) {
+            $branchId = Branch::query()->orderBy('id')->value('id');
+            $branchId = $branchId ? (int) $branchId : null;
+        }
+
+        DailyMovementService::recordManager(
             $day,
             $user,
-            $vault,
             $this,
             $this->journalKind(),
             $this->journalTitle(),
             $this->lyd_amount,
+            $branchId,
         );
     }
 

@@ -13,6 +13,7 @@ use App\Models\ExchangeDeal;
 use App\Models\ExternalBankMovement;
 use App\Models\ExternalTransfer;
 use App\Models\User;
+use App\Models\Voucher;
 use App\Models\WorkDay;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -159,6 +160,7 @@ class DailyMovementResource extends Resource
                     ExternalTransfer::class => ['currency'],
                     ExternalBankMovement::class => ['currency'],
                     CustodyHandover::class => ['lines.currency'],
+                    Voucher::class => ['currency', 'customer'],
                 ]);
             },
         ]);
