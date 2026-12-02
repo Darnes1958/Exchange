@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\BankAccountBalance;
-use App\Models\CashierVaultBalance;
 use App\Models\Currency;
 use App\Models\CustomerBalance;
 use App\Models\ExternalAccountBalance;
@@ -20,14 +19,14 @@ class BalanceReport
      */
     public static function sections(): array
     {
+        $costs = self::vaultCosts();
         $sections = [
-            self::mainVaults(),
-            self::cashierVaults(),
-            self::customers(),
-            self::bankAccounts(),
-            self::externalAccounts(),
-            self::transferOffices(),
-            self::externalOffices(),
+            self::mainVaults($costs),
+            self::customers($costs),
+            self::bankAccounts($costs),
+            self::externalAccounts($costs),
+            self::transferOffices($costs),
+            self::externalOffices($costs),
         ];
 
         return array_values(array_filter($sections));
@@ -66,9 +65,23 @@ class BalanceReport
     }
 
     /**
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}|null
+     * @param  list<array{title: string, note: string|null, lyd_total: float, rows: list<array{lyd: float|null}>}>  $sections
      */
-    private static function mainVaults(): ?array
+    public static function capital(array $sections): float
+    {
+        $capital = 0.0;
+
+        foreach ($sections as $section) {
+            $capital = round($capital + (float) ($section['lyd_total'] ?? 0), 3);
+        }
+
+        return $capital;
+    }
+
+    /**
+     * @param  array<int, float>  $costs
+     */
+    private static function mainVaults(array $costs): ?array
     {
         if (! self::hasTable('main_vault_balances')) {
             return null;
@@ -82,6 +95,8 @@ class BalanceReport
                 $balance->currency,
                 $balance->opening_balance,
                 $balance->current_balance,
+                $balance->cost_price,
+                $costs,
             ))
             ->all();
 
@@ -89,36 +104,9 @@ class BalanceReport
     }
 
     /**
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}|null
+     * @param  array<int, float>  $costs
      */
-    private static function cashierVaults(): ?array
-    {
-        if (! self::hasTable('cashier_vault_balances')) {
-            return null;
-        }
-
-        $rows = CashierVaultBalance::query()
-            ->with(['cashierVault', 'currency'])
-            ->get()
-            ->map(fn (CashierVaultBalance $balance): array => self::row(
-                $balance->cashierVault?->name ?: '—',
-                $balance->currency,
-                0,
-                $balance->current_balance,
-            ))
-            ->all();
-
-        return self::section(
-            'خزائن الصرافين',
-            self::sort($rows),
-            'عهدة الصراف ليس لها رصيد منقول، والرصيد هو الموجود في العهدة الآن.',
-        );
-    }
-
-    /**
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}|null
-     */
-    private static function customers(): ?array
+    private static function customers(array $costs): ?array
     {
         if (! self::hasTable('customer_balances')) {
             return null;
@@ -132,6 +120,8 @@ class BalanceReport
                 $balance->currency,
                 $balance->opening_balance,
                 $balance->current_balance,
+                null,
+                $costs,
             ))
             ->all();
 
@@ -139,9 +129,9 @@ class BalanceReport
     }
 
     /**
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}|null
+     * @param  array<int, float>  $costs
      */
-    private static function bankAccounts(): ?array
+    private static function bankAccounts(array $costs): ?array
     {
         if (! self::hasTable('bank_account_balances')) {
             return null;
@@ -155,6 +145,8 @@ class BalanceReport
                 $balance->currency,
                 $balance->opening_balance,
                 $balance->current_balance,
+                null,
+                $costs,
             ))
             ->all();
 
@@ -162,9 +154,9 @@ class BalanceReport
     }
 
     /**
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}|null
+     * @param  array<int, float>  $costs
      */
-    private static function externalAccounts(): ?array
+    private static function externalAccounts(array $costs): ?array
     {
         if (! self::hasTable('external_account_balances')) {
             return null;
@@ -178,6 +170,8 @@ class BalanceReport
                 $balance->currency,
                 $balance->opening_balance,
                 $balance->current_balance,
+                $balance->cost_price,
+                $costs,
             ))
             ->all();
 
@@ -185,9 +179,9 @@ class BalanceReport
     }
 
     /**
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}|null
+     * @param  array<int, float>  $costs
      */
-    private static function transferOffices(): ?array
+    private static function transferOffices(array $costs): ?array
     {
         if (! self::hasTable('transfer_offices')) {
             return null;
@@ -203,6 +197,8 @@ class BalanceReport
                 $lyd,
                 $office->opening_balance,
                 $office->balance,
+                null,
+                $costs,
             ))
             ->all();
 
@@ -210,9 +206,9 @@ class BalanceReport
     }
 
     /**
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}|null
+     * @param  array<int, float>  $costs
      */
-    private static function externalOffices(): ?array
+    private static function externalOffices(array $costs): ?array
     {
         if (! self::hasTable('external_office_balances')) {
             return null;
@@ -226,6 +222,8 @@ class BalanceReport
                 $balance->currency,
                 $balance->opening_balance,
                 $balance->balance,
+                $balance->cost_price,
+                $costs,
             ))
             ->all();
 
@@ -233,30 +231,93 @@ class BalanceReport
     }
 
     /**
-     * @param  list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>  $rows
-     * @return array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}
+     * @param  list<array{name: string, currency: string, currency_id: int, opening: float, current: float, price: float|null, lyd: float|null}>  $rows
+     * @return array{title: string, note: string|null, lyd_total: float, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float, price: float|null, lyd: float|null}>}
      */
     private static function section(string $title, array $rows, ?string $note = null): array
     {
+        $lydTotal = 0.0;
+
+        foreach ($rows as $row) {
+            $lydTotal = round($lydTotal + (float) ($row['lyd'] ?? 0), 3);
+        }
+
         return [
             'title' => $title,
             'note' => $note,
             'rows' => $rows,
+            'lyd_total' => $lydTotal,
         ];
     }
 
     /**
-     * @return array{name: string, currency: string, currency_id: int, opening: float, current: float}
+     * @param  array<int, float>  $costs
+     * @return array{name: string, currency: string, currency_id: int, opening: float, current: float, price: float|null, lyd: float|null}
      */
-    private static function row(string $name, ?Currency $currency, mixed $opening, mixed $current): array
+    private static function row(string $name, ?Currency $currency, mixed $opening, mixed $current, mixed $ownCost, array $costs): array
     {
+        $currentBalance = round((float) $current, 3);
+        $price = self::price($currency, $ownCost, $costs);
+
         return [
             'name' => $name,
             'currency' => $currency instanceof Currency ? trim($currency->code.' — '.$currency->name) : '—',
             'currency_id' => $currency instanceof Currency ? (int) $currency->id : 0,
             'opening' => round((float) $opening, 3),
-            'current' => round((float) $current, 3),
+            'current' => $currentBalance,
+            'price' => $price,
+            'lyd' => $price === null ? null : round($currentBalance * $price, 3),
         ];
+    }
+
+    /**
+     * @param  array<int, float>  $costs
+     */
+    private static function price(?Currency $currency, mixed $ownCost, array $costs): ?float
+    {
+        if ($currency instanceof Currency && $currency->isLibyanDinar()) {
+            return 1.0;
+        }
+
+        if ($ownCost !== null && $ownCost !== '' && (float) $ownCost > 0) {
+            return round((float) $ownCost, 6);
+        }
+
+        if ($currency instanceof Currency && isset($costs[(int) $currency->id])) {
+            return $costs[(int) $currency->id];
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, float>
+     */
+    private static function vaultCosts(): array
+    {
+        if (! self::hasTable('main_vault_balances')) {
+            return [];
+        }
+
+        $costs = [];
+
+        foreach (MainVaultBalance::query()->with('currency')->orderBy('id')->get() as $balance) {
+            if (! $balance->currency instanceof Currency) {
+                continue;
+            }
+
+            if ($balance->currency->isLibyanDinar()) {
+                $costs[(int) $balance->currency_id] = 1.0;
+
+                continue;
+            }
+
+            if ($balance->cost_price !== null && (float) $balance->cost_price > 0) {
+                $costs[(int) $balance->currency_id] = round((float) $balance->cost_price, 6);
+            }
+        }
+
+        return $costs;
     }
 
     /**

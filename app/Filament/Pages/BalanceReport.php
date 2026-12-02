@@ -31,6 +31,7 @@ class BalanceReport extends Page
                 ->viewData([
                     'sections' => $sections,
                     'totals' => BalanceReportData::totals($sections),
+                    'capital' => BalanceReportData::capital($sections),
                 ]),
         ]);
     }

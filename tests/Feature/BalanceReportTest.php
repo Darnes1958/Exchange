@@ -139,6 +139,14 @@ class BalanceReportTest extends TestCase
         ]);
         $main->setCurrentBalance(80);
         $main->save();
+        $usdMain = MainVaultBalance::query()->create([
+            'main_vault_id' => $vault->id,
+            'currency_id' => $usd->id,
+            'opening_balance' => 0,
+            'cost_price' => 5.25,
+        ]);
+        $usdMain->setCurrentBalance(4);
+        $usdMain->save();
 
         $cashier = User::factory()->create([
             'role' => UserRole::Cashier,
@@ -176,20 +184,31 @@ class BalanceReportTest extends TestCase
         $sections = BalanceReport::sections();
         $byTitle = collect($sections)->keyBy('title');
 
-        $this->assertSame(['الخزينة الرئيسية', 'خزائن الصرافين', 'الزبائن', 'المكاتب الداخلية'], $byTitle->keys()->all());
-        $this->assertEquals(100.0, $byTitle['الخزينة الرئيسية']['rows'][0]['opening']);
-        $this->assertEquals(80.0, $byTitle['الخزينة الرئيسية']['rows'][0]['current']);
-        $this->assertEquals(0.0, $byTitle['خزائن الصرافين']['rows'][0]['opening']);
-        $this->assertEquals(25.0, $byTitle['خزائن الصرافين']['rows'][0]['current']);
+        $this->assertSame(['الخزينة الرئيسية', 'الزبائن', 'المكاتب الداخلية'], $byTitle->keys()->all());
+        $mainRows = collect($byTitle['الخزينة الرئيسية']['rows'])->keyBy('currency_id');
+        $this->assertEquals(100.0, $mainRows[$lyd->id]['opening']);
+        $this->assertEquals(80.0, $mainRows[$lyd->id]['current']);
+        $this->assertEquals(1.0, $mainRows[$lyd->id]['price']);
+        $this->assertEquals(80.0, $mainRows[$lyd->id]['lyd']);
+        $this->assertEquals(4.0, $mainRows[$usd->id]['current']);
+        $this->assertEquals(5.25, $mainRows[$usd->id]['price']);
+        $this->assertEquals(21.0, $mainRows[$usd->id]['lyd']);
+        $this->assertEquals(101.0, $byTitle['الخزينة الرئيسية']['lyd_total']);
         $this->assertEquals(-10.0, $byTitle['الزبائن']['rows'][0]['opening']);
         $this->assertEquals(15.0, $byTitle['الزبائن']['rows'][0]['current']);
+        $this->assertEquals(5.25, $byTitle['الزبائن']['rows'][0]['price']);
+        $this->assertEquals(78.75, $byTitle['الزبائن']['rows'][0]['lyd']);
+        $this->assertEquals(78.75, $byTitle['الزبائن']['lyd_total']);
         $this->assertSame('LYD — دينار ليبي', $byTitle['المكاتب الداخلية']['rows'][0]['currency']);
+        $this->assertEquals(1.0, $byTitle['المكاتب الداخلية']['rows'][0]['price']);
+        $this->assertEquals(10.0, $byTitle['المكاتب الداخلية']['lyd_total']);
+        $this->assertEquals(189.75, BalanceReport::capital($sections));
 
         $totals = collect(BalanceReport::totals($sections))->keyBy('currency_id');
         $this->assertEquals(140.0, $totals[$lyd->id]['opening']);
-        $this->assertEquals(115.0, $totals[$lyd->id]['current']);
+        $this->assertEquals(90.0, $totals[$lyd->id]['current']);
         $this->assertEquals(-10.0, $totals[$usd->id]['opening']);
-        $this->assertEquals(15.0, $totals[$usd->id]['current']);
+        $this->assertEquals(19.0, $totals[$usd->id]['current']);
 
         $admin = User::factory()->create([
             'role' => UserRole::Admin,
@@ -203,7 +222,12 @@ class BalanceReportTest extends TestCase
             ->assertSee('الخزينة')
             ->assertSee('سالم')
             ->assertSee('140.000')
-            ->assertSee('-10.000');
+            ->assertSee('-10.000')
+            ->assertSee('السعر')
+            ->assertSee('المقابل بالدينار')
+            ->assertSee('رأس المال')
+            ->assertSee('189.750')
+            ->assertDontSee('عهدة أحمد');
 
         $this->actingAs($cashier)
             ->get('/admin/balance-report')
