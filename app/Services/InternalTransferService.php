@@ -101,45 +101,9 @@ class InternalTransferService
      */
     public static function update(InternalTransfer $transfer, array $data, ?User $user): InternalTransfer
     {
-        OpeningPhase::assertOperationsAllowed();
-
-        $connection = (new InternalTransfer)->getConnectionName();
-
-        return DB::connection($connection)->transaction(function () use ($transfer, $data, $user): InternalTransfer {
-            $locked = self::lockedPending($transfer, $user, true);
-            self::applyCash($locked, false);
-
-            $figures = self::figures($locked->direction, (string) ($data['commission_type'] ?? ''), $data['amount'] ?? 0, $data['commission'] ?? 0);
-            $office = self::office($data['transfer_office_id'] ?? null);
-            $party = self::party($locked->direction, $data);
-            $settlement = self::settlement($data['settlement'] ?? null);
-            $bank = $settlement === InternalTransferSettlement::Bank
-                ? self::localBank($data['bank_account_id'] ?? null)
-                : null;
-
-            $locked->fill([
-                'transfer_office_id' => $office->id,
-                'reference' => $party['reference'],
-                'sender_name' => $party['sender_name'],
-                'sender_phone' => $party['sender_phone'],
-                'sender_identity' => $party['sender_identity'],
-                'amount' => $figures['amount'],
-                'commission' => $figures['commission'],
-                'commission_type' => $figures['commission_type'],
-                'cash_amount' => $figures['cash_amount'],
-                'office_amount' => $figures['office_amount'],
-                'profit' => $figures['profit'],
-                'settlement' => $settlement,
-                'bank_account_id' => $bank?->id,
-                'recipient_name' => $party['recipient_name'],
-                'recipient_identity' => $party['recipient_identity'],
-                'recipient_phone' => $party['recipient_phone'],
-            ]);
-            self::applyCash($locked, true);
-            $locked->save();
-
-            return $locked;
-        });
+        throw ValidationException::withMessages([
+            'status' => 'لا يمكن تعديل الحوالة. يمكن إلغاؤها فقط.',
+        ]);
     }
 
     public static function cancel(InternalTransfer $transfer, ?User $user): InternalTransfer
@@ -149,11 +113,24 @@ class InternalTransferService
         $connection = (new InternalTransfer)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($transfer, $user): InternalTransfer {
-            $locked = self::lockedPending($transfer, $user, true);
+            $locked = self::lockedCancellable($transfer, $user);
+            $officeApplied = $locked->direction === InternalTransferDirection::Incoming
+                || $locked->status === InternalTransferStatus::Received;
+
             self::applyCash($locked, false);
+
+            if ($officeApplied) {
+                self::reverseOffice($locked);
+            }
+
             $locked->status = InternalTransferStatus::Cancelled;
             $locked->save();
-            self::recordFollowUp($locked, $user, DailyMovementKind::InternalTransferCancel, 'إلغاء حوالة داخلية صادرة — '.$locked->reference);
+            self::recordFollowUp(
+                $locked,
+                $user,
+                DailyMovementKind::InternalTransferCancel,
+                'إلغاء حوالة داخلية '.$locked->direction->label().' — '.$locked->reference,
+            );
 
             return $locked;
         });
@@ -269,17 +246,16 @@ class InternalTransferService
 
         $cash = $figures['cash_amount'];
         $office = self::money(abs((float) $figures['office_amount']));
-        $profit = $figures['profit'];
 
         if ($direction === InternalTransferDirection::Incoming) {
-            return 'يُسلّم للزبون '.$cash.' نقداً من عهدة الصراف، ويُسجّل '.$office.' على المكتب. الربح '.$profit.'.';
+            return 'يُسلّم للزبون '.$cash.' نقداً من عهدة الصراف، ويُسجّل '.$office.' على المكتب.';
         }
 
         $paid = ($settlement === InternalTransferSettlement::Bank->value)
             ? 'يُستلم من الزبون '.$cash.' ويُضاف إلى المصرف المحلي'
             : 'يُستلم من الزبون '.$cash.' ويُضاف إلى عهدة الصراف';
 
-        return $paid.'. يُسجّل '.$office.' على رصيد المكتب عند تأكيد الاستلام. الربح '.$profit.'.';
+        return $paid.'. يُسجّل '.$office.' على رصيد المكتب عند تأكيد الاستلام.';
     }
 
     private static function recordFollowUp(InternalTransfer $transfer, ?User $user, DailyMovementKind $kind, string $title): void
@@ -358,6 +334,45 @@ class InternalTransferService
         if ($ownerOnly && ((int) $workDay->id !== (int) $locked->work_day_id || (int) $locked->user_id !== (int) $user->id)) {
             throw ValidationException::withMessages([
                 'status' => 'تعديل الحوالة المعلقة وإلغاؤها لصرافها وفي يوم عملها المفتوح فقط.',
+            ]);
+        }
+
+        return $locked;
+    }
+
+    private static function lockedCancellable(InternalTransfer $transfer, ?User $user): InternalTransfer
+    {
+        if (! $user instanceof User || $user->role !== UserRole::Cashier) {
+            throw ValidationException::withMessages([
+                'status' => 'الحوالات الداخلية من صلاحية الصراف فقط.',
+            ]);
+        }
+
+        $workDay = WorkDay::query()->lockForUpdate()->where('status', WorkDayStatus::Open)->latest('id')->first();
+
+        if (! $workDay instanceof WorkDay) {
+            throw ValidationException::withMessages([
+                'status' => 'لا يمكن إلغاء الحوالة قبل افتتاح العمل اليومي.',
+            ]);
+        }
+
+        $locked = InternalTransfer::query()->lockForUpdate()->find($transfer->id);
+        $cancellable = $locked instanceof InternalTransfer && match (true) {
+            $locked->direction === InternalTransferDirection::Outgoing && $locked->status === InternalTransferStatus::Pending => true,
+            $locked->direction === InternalTransferDirection::Outgoing && $locked->status === InternalTransferStatus::Received => true,
+            $locked->direction === InternalTransferDirection::Incoming && $locked->status === InternalTransferStatus::Delivered => true,
+            default => false,
+        };
+
+        if (! $cancellable || ! $locked instanceof InternalTransfer) {
+            throw ValidationException::withMessages([
+                'status' => 'لا يمكن إلغاء هذه الحوالة.',
+            ]);
+        }
+
+        if ((int) $workDay->id !== (int) $locked->work_day_id || (int) $locked->user_id !== (int) $user->id) {
+            throw ValidationException::withMessages([
+                'status' => 'الإلغاء لصراف الحوالة وفي يوم عملها المفتوح فقط.',
             ]);
         }
 
@@ -522,6 +537,20 @@ class InternalTransferService
         }
 
         $office->balance = self::money((float) $office->balance + (float) $transfer->office_amount);
+        $office->save();
+    }
+
+    private static function reverseOffice(InternalTransfer $transfer): void
+    {
+        $office = TransferOffice::query()->lockForUpdate()->find($transfer->transfer_office_id);
+
+        if (! $office instanceof TransferOffice) {
+            throw ValidationException::withMessages([
+                'transfer_office_id' => 'حدد المكتب.',
+            ]);
+        }
+
+        $office->balance = self::money((float) $office->balance - (float) $transfer->office_amount);
         $office->save();
     }
 

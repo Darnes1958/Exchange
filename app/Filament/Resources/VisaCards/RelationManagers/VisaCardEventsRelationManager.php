@@ -5,6 +5,7 @@ namespace App\Filament\Resources\VisaCards\RelationManagers;
 use App\Enums\VisaCardEventType;
 use App\Enums\VisaCardSettlement;
 use App\Enums\VisaCardStage;
+use App\Support\CashierScreen;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -45,7 +46,10 @@ class VisaCardEventsRelationManager extends RelationManager
                         ? $state->label()
                         : (VisaCardSettlement::tryFrom((string) $state)?->label() ?? '')),
                 TextColumn::make('sold_to')->label('المشتري'),
-                TextColumn::make('profit')->label('الربح')->numeric(decimalPlaces: 3),
+                TextColumn::make('profit')
+                    ->label('الربح')
+                    ->numeric(decimalPlaces: 3)
+                    ->visible(fn (): bool => ! CashierScreen::isCashier()),
                 TextColumn::make('user_name')->label('المستخدم'),
             ])
             ->defaultSort('id')

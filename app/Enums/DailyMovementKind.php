@@ -22,6 +22,8 @@ enum DailyMovementKind: string
     case VisaDeposit = 'visa_deposit';
     case VisaSale = 'visa_sale';
     case VisaWithdrawal = 'visa_withdrawal';
+    case VisaCancel = 'visa_cancel';
+    case VoucherCancel = 'voucher_cancel';
     case ExternalBankDeposit = 'external_bank_deposit';
     case ExternalBankWithdrawal = 'external_bank_withdrawal';
 
@@ -46,6 +48,8 @@ enum DailyMovementKind: string
             self::VisaDeposit => 'إيداع فيزا',
             self::VisaSale => 'بيع فيزا',
             self::VisaWithdrawal => 'سحب فيزا',
+            self::VisaCancel => 'إلغاء فيزا',
+            self::VoucherCancel => 'إلغاء إيصال',
             self::ExternalBankDeposit => 'إيداع حساب خارجي',
             self::ExternalBankWithdrawal => 'سحب حساب خارجي',
         };
@@ -60,6 +64,7 @@ enum DailyMovementKind: string
             VisaCardEventType::Deposit => self::VisaDeposit,
             VisaCardEventType::Sale => self::VisaSale,
             VisaCardEventType::Withdrawal => self::VisaWithdrawal,
+            VisaCardEventType::Cancel => self::VisaCancel,
         };
     }
 

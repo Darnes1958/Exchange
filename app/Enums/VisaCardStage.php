@@ -11,6 +11,7 @@ enum VisaCardStage: string
     case Loaded = 'loaded';
     case Sold = 'sold';
     case Withdrawn = 'withdrawn';
+    case Cancelled = 'cancelled';
 
     public function label(): string
     {
@@ -22,12 +23,13 @@ enum VisaCardStage: string
             self::Loaded => 'معبأة',
             self::Sold => 'مباعة',
             self::Withdrawn => 'مسحوبة',
+            self::Cancelled => 'ملغاة',
         };
     }
 
     public function isOpen(): bool
     {
-        return ! in_array($this, [self::Sold, self::Withdrawn], true);
+        return ! in_array($this, [self::Sold, self::Withdrawn, self::Cancelled], true);
     }
 
     /**

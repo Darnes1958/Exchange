@@ -10,6 +10,7 @@ enum VisaCardEventType: string
     case Deposit = 'deposit';
     case Sale = 'sale';
     case Withdrawal = 'withdrawal';
+    case Cancel = 'cancel';
 
     public function label(): string
     {
@@ -20,6 +21,7 @@ enum VisaCardEventType: string
             self::Deposit => 'إيداع',
             self::Sale => 'بيع',
             self::Withdrawal => 'سحب',
+            self::Cancel => 'إلغاء',
         };
     }
 }

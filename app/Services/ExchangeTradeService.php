@@ -201,65 +201,21 @@ class ExchangeTradeService
      */
     public static function updateSale(ExchangeDeal $deal, array $data, ?User $user): ExchangeDeal
     {
-        OpeningPhase::assertOperationsAllowed();
-
-        $connection = (new ExchangeDeal)->getConnectionName();
-
-        return DB::connection($connection)->transaction(function () use ($deal, $data, $user): ExchangeDeal {
-            $locked = self::lockedOpenSale($deal, $user);
-            $before = self::snapshot($locked);
-            [$currency, $customerId, $quantity, $rate, $payment, $lydAmount, $bankAccountId] = self::saleInput($data);
-            $customer = Customer::query()->find($customerId);
-            $paidAmount = self::paidAmount($customer instanceof Customer ? $customer : null, $lydAmount, $data);
-            $lyd = self::lydCurrency();
-            $vault = self::actingVault($user);
-            $oldPaid = self::money($locked->paid_amount ?? $locked->lyd_amount);
-            self::postDealBalance($locked, reverse: true);
-
-            $sameMovement = (int) $locked->currency_id === (int) $currency->id
-                && self::money($locked->quantity) === $quantity
-                && $oldPaid === $paidAmount;
-
-            if (! $sameMovement) {
-                self::movePaidLyd($vault, (int) $lyd->id, $oldPaid, false);
-                self::changeCashierBalance($vault, (int) $locked->currency_id, self::money($locked->quantity), true);
-                self::ensureCashierBalance($vault, (int) $currency->id, $quantity, $currency->code);
-                self::changeCashierBalance($vault, (int) $currency->id, $quantity, false);
-                self::movePaidLyd($vault, (int) $lyd->id, $paidAmount, true);
-            }
-
-            $costPrice = (int) $locked->currency_id === (int) $currency->id
-                ? self::rate($locked->cost_price ?? 0)
-                : self::rate(MainVaultBalance::query()
-                    ->where('main_vault_id', MainVault::query()->where('branch_id', $vault->branch_id)->where('is_active', true)->value('id'))
-                    ->where('currency_id', $currency->id)
-                    ->value('cost_price') ?? 0);
-
-            $locked->fill([
-                'payment' => $payment,
-                'customer_id' => $customerId,
-                'bank_account_id' => $bankAccountId,
-                'currency_id' => $currency->id,
-                'quantity' => $quantity,
-                'rate' => $rate,
-                'lyd_amount' => $lydAmount,
-                'paid_amount' => $paidAmount,
-                'cost_price' => $costPrice,
-                'profit' => self::money(((float) $rate - (float) $costPrice) * (float) $quantity),
-                'notes' => $data['notes'] ?? null,
-            ]);
-            $locked->save();
-            $locked->refresh();
-            self::postDealBalance($locked);
-            self::syncPaidReceipt($locked);
-            self::writeLog($locked, DealLogAction::Edit, $user, $before, self::snapshot($locked));
-
-            return $locked;
-        });
+        throw ValidationException::withMessages([
+            'type' => 'لا يمكن تعديل المعاملة. يمكن إلغاؤها فقط.',
+        ]);
     }
 
     public static function cancelSale(ExchangeDeal $deal, ?User $user): ExchangeDeal
     {
+        if ($deal->account_to_cash) {
+            return AccountToCashService::cancel($deal, $user);
+        }
+
+        if ($deal->type === TradeSide::Buy) {
+            return self::cancelBuy($deal, $user);
+        }
+
         OpeningPhase::assertOperationsAllowed();
 
         $connection = (new ExchangeDeal)->getConnectionName();
@@ -279,24 +235,63 @@ class ExchangeTradeService
             self::postDealBalance($locked, reverse: true);
             self::syncPaidReceipt($locked, remove: true);
             self::writeLog($locked, DealLogAction::Cancel, $user, $before, self::snapshot($locked));
-
-            $workDay = WorkDay::query()->where('status', WorkDayStatus::Open)->latest('id')->first();
-            $currency = Currency::query()->find($locked->currency_id);
-
-            if ($workDay instanceof WorkDay) {
-                DailyMovementService::recordCashier(
-                    $workDay,
-                    $user,
-                    $vault,
-                    $locked,
-                    DailyMovementKind::ExchangeDealCancel,
-                    'إلغاء '.$locked->type->label().' '.($currency?->code ?? '').' '.$locked->quantity,
-                    $locked->lyd_amount,
-                );
-            }
+            self::recordDealCancel($locked, $user, $vault);
 
             return $locked;
         });
+    }
+
+    private static function cancelBuy(ExchangeDeal $deal, ?User $user): ExchangeDeal
+    {
+        OpeningPhase::assertOperationsAllowed();
+
+        $connection = (new ExchangeDeal)->getConnectionName();
+
+        return DB::connection($connection)->transaction(function () use ($deal, $user): ExchangeDeal {
+            $locked = self::lockedOpenBuy($deal, $user);
+            $before = self::snapshot($locked);
+            $lyd = self::lydCurrency();
+            $vault = self::actingVault($user);
+            $currency = Currency::query()->find($locked->currency_id);
+
+            if ($currency instanceof Currency) {
+                self::reversePurchaseCost($vault, $currency, self::money($locked->quantity), self::rate($locked->rate));
+            }
+
+            self::movePaidLyd($vault, (int) $lyd->id, self::money($locked->paid_amount ?? $locked->lyd_amount), true);
+            self::ensureCashierBalance($vault, (int) $locked->currency_id, self::money($locked->quantity), $currency?->code ?? 'العملة');
+            self::changeCashierBalance($vault, (int) $locked->currency_id, self::money($locked->quantity), false);
+
+            $locked->status = DealStatus::Cancelled;
+            $locked->save();
+            $locked->refresh();
+            self::postDealBalance($locked, reverse: true);
+            self::syncPaidReceipt($locked, remove: true);
+            self::writeLog($locked, DealLogAction::Cancel, $user, $before, self::snapshot($locked));
+            self::recordDealCancel($locked, $user, $vault);
+
+            return $locked;
+        });
+    }
+
+    private static function recordDealCancel(ExchangeDeal $deal, User $user, CashierVault $vault): void
+    {
+        $workDay = WorkDay::query()->where('status', WorkDayStatus::Open)->latest('id')->first();
+        $currency = Currency::query()->find($deal->currency_id);
+
+        if (! $workDay instanceof WorkDay) {
+            return;
+        }
+
+        DailyMovementService::recordCashier(
+            $workDay,
+            $user,
+            $vault,
+            $deal,
+            DailyMovementKind::ExchangeDealCancel,
+            'إلغاء '.$deal->type->label().' '.($currency?->code ?? '').' '.$deal->quantity,
+            $deal->lyd_amount,
+        );
     }
 
     private static function lockedOpenSale(ExchangeDeal $deal, ?User $user): ExchangeDeal
@@ -309,6 +304,12 @@ class ExchangeTradeService
 
         $locked = ExchangeDeal::query()->lockForUpdate()->find($deal->id);
 
+        if ($locked instanceof ExchangeDeal && $locked->account_to_cash) {
+            throw ValidationException::withMessages([
+                'type' => 'عملية من حساب إلى كاش تُسجَّل زوجاً ولا تُعدَّل من شاشة البيع.',
+            ]);
+        }
+
         if (! $locked instanceof ExchangeDeal || $locked->type !== TradeSide::Sell || $locked->status === DealStatus::Cancelled) {
             throw ValidationException::withMessages([
                 'type' => 'يمكن تعديل أو إلغاء عملية بيع قائمة فقط.',
@@ -320,6 +321,47 @@ class ExchangeTradeService
         if (! $workDay instanceof WorkDay || (int) $workDay->id !== (int) $locked->work_day_id) {
             throw ValidationException::withMessages([
                 'type' => 'التعديل والإلغاء لعمليات يوم العمل المفتوح فقط.',
+            ]);
+        }
+
+        $vault = self::actingVault($user);
+
+        if ((int) $vault->id !== (int) $locked->cashier_vault_id) {
+            throw ValidationException::withMessages([
+                'type' => 'هذه العملية لعهدة صراف آخر.',
+            ]);
+        }
+
+        return $locked;
+    }
+
+    private static function lockedOpenBuy(ExchangeDeal $deal, ?User $user): ExchangeDeal
+    {
+        if (! $user instanceof User || $user->role !== UserRole::Cashier) {
+            throw ValidationException::withMessages([
+                'type' => 'الإلغاء للصراف صاحب عملية الشراء فقط.',
+            ]);
+        }
+
+        $locked = ExchangeDeal::query()->lockForUpdate()->find($deal->id);
+
+        if ($locked instanceof ExchangeDeal && $locked->account_to_cash) {
+            throw ValidationException::withMessages([
+                'type' => 'عملية من حساب إلى كاش تُلغى زوجاً.',
+            ]);
+        }
+
+        if (! $locked instanceof ExchangeDeal || $locked->type !== TradeSide::Buy || $locked->status === DealStatus::Cancelled) {
+            throw ValidationException::withMessages([
+                'type' => 'يمكن إلغاء عملية شراء قائمة فقط.',
+            ]);
+        }
+
+        $workDay = WorkDay::query()->lockForUpdate()->where('status', WorkDayStatus::Open)->latest('id')->first();
+
+        if (! $workDay instanceof WorkDay || (int) $workDay->id !== (int) $locked->work_day_id) {
+            throw ValidationException::withMessages([
+                'type' => 'الإلغاء لعمليات يوم العمل المفتوح فقط.',
             ]);
         }
 
@@ -349,51 +391,6 @@ class ExchangeTradeService
         }
 
         return $vault;
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @return array{0: Currency, 1: int, 2: string, 3: string, 4: DealPayment, 5: string, 6: int|null}
-     */
-    private static function saleInput(array $data): array
-    {
-        $currency = Currency::query()->find($data['currency_id'] ?? null);
-
-        if (! $currency instanceof Currency || $currency->isLibyanDinar()) {
-            throw ValidationException::withMessages([
-                'currency_id' => 'اختر عملة صعبة. الدينار الليبي هو مقابل العملية.',
-            ]);
-        }
-
-        $customerId = (int) ($data['customer_id'] ?? 0);
-
-        if ($customerId === 0 || ! Customer::query()->whereKey($customerId)->exists()) {
-            throw ValidationException::withMessages([
-                'customer_id' => 'حدد الزبون.',
-            ]);
-        }
-
-        $quantity = self::money($data['quantity'] ?? 0);
-        $rate = self::rate($data['rate'] ?? 0);
-
-        if ((float) $quantity <= 0 || (float) $rate <= 0) {
-            throw ValidationException::withMessages([
-                'quantity' => 'أدخل كمية وسعراً أكبر من صفر.',
-            ]);
-        }
-
-        $rawPayment = $data['payment'] ?? DealPayment::Cash->value;
-        $payment = $rawPayment instanceof DealPayment
-            ? $rawPayment
-            : DealPayment::tryFrom((string) $rawPayment);
-
-        if (! $payment instanceof DealPayment) {
-            throw ValidationException::withMessages([
-                'payment' => 'حدد كاش أو صك.',
-            ]);
-        }
-
-        return [$currency, $customerId, $quantity, $rate, $payment, self::money((float) $quantity * (float) $rate), self::bankAccountId($data, TradeSide::Sell, $payment)];
     }
 
     private static function bankAccountId(array $data, TradeSide $side, DealPayment $payment): ?int
@@ -549,6 +546,53 @@ class ExchangeTradeService
 
         $mainBalance->recalculatingCostPrice = true;
         $mainBalance->cost_price = self::rate($average);
+        $mainBalance->save();
+    }
+
+    private static function reversePurchaseCost(CashierVault $cashierVault, Currency $currency, string $quantity, string $rate): void
+    {
+        $mainVault = MainVault::query()
+            ->where('branch_id', $cashierVault->branch_id)
+            ->where('is_active', true)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $mainVault instanceof MainVault) {
+            return;
+        }
+
+        $mainBalance = MainVaultBalance::query()
+            ->where('main_vault_id', $mainVault->id)
+            ->where('currency_id', $currency->id)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $mainBalance instanceof MainVaultBalance) {
+            return;
+        }
+
+        $cashierVaultIds = CashierVault::query()
+            ->where('branch_id', $cashierVault->branch_id)
+            ->pluck('id');
+
+        $custodyHeld = (float) CashierVaultBalance::query()
+            ->whereIn('cashier_vault_id', $cashierVaultIds)
+            ->where('currency_id', $currency->id)
+            ->lockForUpdate()
+            ->sum('current_balance');
+
+        $held = (float) self::money($mainBalance->current_balance) + $custodyHeld;
+        $purchased = (float) $quantity;
+        $before = $held - $purchased;
+
+        if ($before <= 0.0005) {
+            return;
+        }
+
+        $currentCost = (float) self::rate($mainBalance->cost_price ?? 0);
+        $oldCost = (($held * $currentCost) - ($purchased * (float) $rate)) / $before;
+        $mainBalance->recalculatingCostPrice = true;
+        $mainBalance->cost_price = self::rate(max(0, $oldCost));
         $mainBalance->save();
     }
 

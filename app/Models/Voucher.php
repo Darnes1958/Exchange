@@ -12,6 +12,7 @@ use App\Services\VoucherCash;
 use App\Support\OpeningPhase;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
@@ -57,6 +58,68 @@ class Voucher extends CompanyModel
         return $this->belongsTo(ExchangeDeal::class);
     }
 
+    public function isCancelled(): bool
+    {
+        if ($this->relationLoaded('dailyMovements')) {
+            return $this->dailyMovements->contains(
+                fn (DailyMovement $movement): bool => $movement->kind === DailyMovementKind::VoucherCancel,
+            );
+        }
+
+        return $this->dailyMovements()->where('kind', DailyMovementKind::VoucherCancel)->exists();
+    }
+
+    public function cancel(User $user): void
+    {
+        if ($user->role !== UserRole::Cashier) {
+            throw ValidationException::withMessages([
+                'amount' => 'إلغاء الإيصال للصراف فقط.',
+            ]);
+        }
+
+        $this->refresh();
+
+        if (filled($this->exchange_deal_id)) {
+            throw ValidationException::withMessages([
+                'amount' => 'يُلغى هذا الإيصال مع عملية البيع أو الشراء.',
+            ]);
+        }
+
+        if ($this->isCancelled()) {
+            throw ValidationException::withMessages([
+                'amount' => 'الإيصال ملغى.',
+            ]);
+        }
+
+        $day = WorkDay::current();
+        $movement = $this->dailyMovement()->first();
+        $vault = $movement instanceof DailyMovement
+            ? CashierVault::query()->whereKey($movement->cashier_vault_id)->where('is_active', true)->first()
+            : null;
+
+        if (! $day instanceof WorkDay || ! $movement instanceof DailyMovement || ! $vault instanceof CashierVault
+            || (int) $movement->work_day_id !== (int) $day->id || (int) $movement->user_id !== (int) $user->id) {
+            throw ValidationException::withMessages([
+                'amount' => 'الإلغاء لصراف الإيصال وفي يوم عمله المفتوح فقط.',
+            ]);
+        }
+
+        DB::connection($this->getConnectionName())->transaction(function () use ($user, $day, $vault): void {
+            VoucherCash::assertReversal($this);
+            $this->postBalance(reverse: true);
+            VoucherCash::apply($this, reverse: true);
+            DailyMovementService::recordCashier(
+                $day,
+                $user,
+                $vault,
+                $this,
+                DailyMovementKind::VoucherCancel,
+                'إلغاء '.($this->type === VoucherType::Payment ? 'إيصال دفع' : 'إيصال قبض'),
+                $this->lyd_amount,
+            );
+        });
+    }
+
     protected static function booted(): void
     {
         static::saving(function (Voucher $voucher): void {
@@ -69,6 +132,16 @@ class Voucher extends CompanyModel
             $voucher->postBalance();
             VoucherCash::apply($voucher);
             $voucher->syncJournal();
+        });
+
+        static::updating(function (Voucher $voucher): void {
+            $user = Auth::user();
+
+            if ($user instanceof User && $user->role === UserRole::Cashier) {
+                throw ValidationException::withMessages([
+                    'amount' => 'لا يمكن تعديل الإيصال. يمكن إلغاؤه فقط.',
+                ]);
+            }
         });
 
         static::updated(function (Voucher $voucher): void {
@@ -88,6 +161,14 @@ class Voucher extends CompanyModel
         });
 
         static::deleting(function (Voucher $voucher): void {
+            $user = Auth::user();
+
+            if ($user instanceof User && $user->role === UserRole::Cashier && blank($voucher->exchange_deal_id)) {
+                throw ValidationException::withMessages([
+                    'amount' => 'لا يمكن حذف الإيصال. يمكن إلغاؤه فقط.',
+                ]);
+            }
+
             VoucherCash::assertReversal($voucher);
         });
 

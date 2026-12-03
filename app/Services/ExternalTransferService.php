@@ -107,50 +107,9 @@ class ExternalTransferService
      */
     public static function update(ExternalTransfer $transfer, array $data, ?User $user): ExternalTransfer
     {
-        OpeningPhase::assertOperationsAllowed();
-
-        $connection = (new ExternalTransfer)->getConnectionName();
-
-        return DB::connection($connection)->transaction(function () use ($transfer, $data, $user): ExternalTransfer {
-            $locked = self::lockedPending($transfer, $user, true);
-            self::applyCash($locked, false);
-
-            $currency = self::foreignCurrency($data['currency_id'] ?? $locked->currency_id);
-            $rate = self::rate($data['rate'] ?? $locked->rate);
-            $figures = self::figures($locked->direction, (string) ($data['commission_type'] ?? ''), $data['amount'] ?? 0, $data['commission'] ?? 0, $rate);
-            $office = self::office($data['external_office_id'] ?? null);
-            $party = self::party($locked->direction, $data);
-            $settlement = self::settlement($data['settlement'] ?? null);
-            $bank = $settlement === InternalTransferSettlement::Bank
-                ? self::localBank($data['bank_account_id'] ?? null)
-                : null;
-
-            $locked->fill([
-                'external_office_id' => $office->id,
-                'currency_id' => $currency->id,
-                'reference' => $party['reference'],
-                'sender_name' => $party['sender_name'],
-                'sender_phone' => $party['sender_phone'],
-                'sender_identity' => $party['sender_identity'],
-                'amount' => $figures['amount'],
-                'rate' => $figures['rate'],
-                'lyd_amount' => $figures['lyd_amount'],
-                'commission' => $figures['commission'],
-                'commission_type' => $figures['commission_type'],
-                'cash_amount' => $figures['cash_amount'],
-                'office_amount' => $figures['office_amount'],
-                'profit' => $figures['profit'],
-                'settlement' => $settlement,
-                'bank_account_id' => $bank?->id,
-                'recipient_name' => $party['recipient_name'],
-                'recipient_identity' => $party['recipient_identity'],
-                'recipient_phone' => $party['recipient_phone'],
-            ]);
-            self::applyCash($locked, true);
-            $locked->save();
-
-            return $locked;
-        });
+        throw ValidationException::withMessages([
+            'status' => 'لا يمكن تعديل الحوالة. يمكن إلغاؤها فقط.',
+        ]);
     }
 
     public static function cancel(ExternalTransfer $transfer, ?User $user): ExternalTransfer
@@ -160,11 +119,24 @@ class ExternalTransferService
         $connection = (new ExternalTransfer)->getConnectionName();
 
         return DB::connection($connection)->transaction(function () use ($transfer, $user): ExternalTransfer {
-            $locked = self::lockedPending($transfer, $user, true);
+            $locked = self::lockedCancellable($transfer, $user);
+            $officeApplied = $locked->direction === InternalTransferDirection::Incoming
+                || $locked->status === InternalTransferStatus::Received;
+
             self::applyCash($locked, false);
+
+            if ($officeApplied) {
+                self::reverseOffice($locked);
+            }
+
             $locked->status = InternalTransferStatus::Cancelled;
             $locked->save();
-            self::recordFollowUp($locked, $user, DailyMovementKind::ExternalTransferCancel, 'إلغاء حوالة خارجية صادرة — '.$locked->reference);
+            self::recordFollowUp(
+                $locked,
+                $user,
+                DailyMovementKind::ExternalTransferCancel,
+                'إلغاء حوالة خارجية '.$locked->direction->label().' — '.$locked->reference,
+            );
 
             return $locked;
         });
@@ -294,18 +266,17 @@ class ExternalTransferService
 
         $cash = $figures['cash_amount'];
         $office = self::money(abs((float) $figures['office_amount']));
-        $profit = $figures['profit'];
         $lyd = $figures['lyd_amount'];
 
         if ($direction === InternalTransferDirection::Incoming) {
-            return 'المقابل '.$lyd.' د.ل. يُسلّم للزبون '.$cash.' نقداً من عهدة الصراف، ويُسجّل '.$office.' على رصيد المكتب بالعملة. الربح '.$profit.'.';
+            return 'المقابل '.$lyd.' د.ل. يُسلّم للزبون '.$cash.' نقداً من عهدة الصراف، ويُسجّل '.$office.' على رصيد المكتب بالعملة.';
         }
 
         $paid = ($settlement === InternalTransferSettlement::Bank->value)
             ? 'يُستلم من الزبون '.$cash.' د.ل ويُضاف إلى المصرف المحلي'
             : 'يُستلم من الزبون '.$cash.' د.ل ويُضاف إلى عهدة الصراف';
 
-        return 'المقابل '.$lyd.' د.ل. '.$paid.'. يُسجّل '.$office.' على رصيد المكتب بالعملة عند تأكيد الاستلام. الربح '.$profit.'.';
+        return 'المقابل '.$lyd.' د.ل. '.$paid.'. يُسجّل '.$office.' على رصيد المكتب بالعملة عند تأكيد الاستلام.';
     }
 
     private static function recordFollowUp(ExternalTransfer $transfer, ?User $user, DailyMovementKind $kind, string $title): void
@@ -384,6 +355,45 @@ class ExternalTransferService
         if ($ownerOnly && ((int) $workDay->id !== (int) $locked->work_day_id || (int) $locked->user_id !== (int) $user->id)) {
             throw ValidationException::withMessages([
                 'status' => 'تعديل الحوالة المعلقة وإلغاؤها لصرافها وفي يوم عملها المفتوح فقط.',
+            ]);
+        }
+
+        return $locked;
+    }
+
+    private static function lockedCancellable(ExternalTransfer $transfer, ?User $user): ExternalTransfer
+    {
+        if (! $user instanceof User || $user->role !== UserRole::Cashier) {
+            throw ValidationException::withMessages([
+                'status' => 'الحوالات الخارجية من صلاحية الصراف فقط.',
+            ]);
+        }
+
+        $workDay = WorkDay::query()->lockForUpdate()->where('status', WorkDayStatus::Open)->latest('id')->first();
+
+        if (! $workDay instanceof WorkDay) {
+            throw ValidationException::withMessages([
+                'status' => 'لا يمكن إلغاء الحوالة قبل افتتاح العمل اليومي.',
+            ]);
+        }
+
+        $locked = ExternalTransfer::query()->lockForUpdate()->find($transfer->id);
+        $cancellable = $locked instanceof ExternalTransfer && match (true) {
+            $locked->direction === InternalTransferDirection::Outgoing && $locked->status === InternalTransferStatus::Pending => true,
+            $locked->direction === InternalTransferDirection::Outgoing && $locked->status === InternalTransferStatus::Received => true,
+            $locked->direction === InternalTransferDirection::Incoming && $locked->status === InternalTransferStatus::Delivered => true,
+            default => false,
+        };
+
+        if (! $cancellable || ! $locked instanceof ExternalTransfer) {
+            throw ValidationException::withMessages([
+                'status' => 'لا يمكن إلغاء هذه الحوالة.',
+            ]);
+        }
+
+        if ((int) $workDay->id !== (int) $locked->work_day_id || (int) $locked->user_id !== (int) $user->id) {
+            throw ValidationException::withMessages([
+                'status' => 'الإلغاء لصراف الحوالة وفي يوم عملها المفتوح فقط.',
             ]);
         }
 
@@ -574,6 +584,24 @@ class ExternalTransferService
         }
 
         $balance->balance = self::money((float) $balance->balance + (float) $transfer->office_amount);
+        $balance->save();
+    }
+
+    private static function reverseOffice(ExternalTransfer $transfer): void
+    {
+        $balance = ExternalOfficeBalance::query()
+            ->where('external_office_id', $transfer->external_office_id)
+            ->where('currency_id', $transfer->currency_id)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $balance instanceof ExternalOfficeBalance) {
+            throw ValidationException::withMessages([
+                'external_office_id' => 'لا يوجد رصيد للمكتب الخارجي لعكس الحوالة.',
+            ]);
+        }
+
+        $balance->balance = self::money((float) $balance->balance - (float) $transfer->office_amount);
         $balance->save();
     }
 

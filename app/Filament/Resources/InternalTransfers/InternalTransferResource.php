@@ -18,12 +18,10 @@ use App\Models\WorkDay;
 use App\Services\InternalTransferService;
 use App\Support\OpeningPhase;
 use Filament\Actions\Action;
-use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
-use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -54,7 +52,7 @@ class InternalTransferResource extends Resource
 
     public static function canEdit(Model $record): bool
     {
-        return $record instanceof InternalTransfer && static::canRevise($record);
+        return false;
     }
 
     public static function canDelete(Model $record): bool
@@ -69,13 +67,23 @@ class InternalTransferResource extends Resource
 
     public static function canRevise(InternalTransfer $transfer): bool
     {
+        return false;
+    }
+
+    public static function canCancel(InternalTransfer $transfer): bool
+    {
         $user = Auth::user();
         $day = WorkDay::current();
+        $cancellable = match (true) {
+            $transfer->direction === InternalTransferDirection::Outgoing && $transfer->status === InternalTransferStatus::Pending => true,
+            $transfer->direction === InternalTransferDirection::Outgoing && $transfer->status === InternalTransferStatus::Received => true,
+            $transfer->direction === InternalTransferDirection::Incoming && $transfer->status === InternalTransferStatus::Delivered => true,
+            default => false,
+        };
 
-        return $user instanceof User
+        return $cancellable
+            && $user instanceof User
             && $user->role === UserRole::Cashier
-            && $transfer->direction === InternalTransferDirection::Outgoing
-            && $transfer->status === InternalTransferStatus::Pending
             && $day instanceof WorkDay
             && (int) $day->id === (int) $transfer->work_day_id
             && (int) $transfer->user_id === (int) $user->id;
@@ -99,7 +107,7 @@ class InternalTransferResource extends Resource
             ->color('success')
             ->requiresConfirmation()
             ->modalHeading('تحويل الحوالة إلى مستلمة')
-            ->modalDescription('يُسجَّل قيد الحوالة على رصيد المكتب. بعد الاستلام لا يمكن التعديل ولا الإلغاء.')
+            ->modalDescription('يُسجَّل قيد الحوالة على رصيد المكتب، ويمكن إلغاؤها في يوم العمل نفسه.')
             ->visible(fn (InternalTransfer $record): bool => static::canReceive($record))
             ->action(function (InternalTransfer $record): void {
                 $user = Auth::user();
@@ -122,9 +130,9 @@ class InternalTransferResource extends Resource
             ->label('إلغاء')
             ->color('danger')
             ->requiresConfirmation()
-            ->modalHeading('إلغاء الحوالة الصادرة')
-            ->modalDescription('يُعاد المبلغ المقبوض إلى عهدة الصراف أو المصرف. رصيد المكتب لا يتغير لأن القيد يتم عند الاستلام.')
-            ->visible(fn (InternalTransfer $record): bool => static::canRevise($record))
+            ->modalHeading('إلغاء الحوالة')
+            ->modalDescription('يُعكس أثر الحوالة على العهدة أو المصرف وعلى المكتب إن كان قد سُجّل، ويُحفظ رقم حركة الإلغاء.')
+            ->visible(fn (InternalTransfer $record): bool => static::canCancel($record))
             ->action(function (InternalTransfer $record): void {
                 $user = Auth::user();
 
@@ -166,10 +174,6 @@ class InternalTransferResource extends Resource
                 TextColumn::make('commission')->label('العمولة')->numeric(decimalPlaces: 3),
                 TextColumn::make('cash_amount')->label('النقد')->numeric(decimalPlaces: 3),
                 TextColumn::make('office_amount')->label('على المكتب')->numeric(decimalPlaces: 3),
-                TextColumn::make('profit')
-                    ->label('الربح')
-                    ->numeric(decimalPlaces: 3)
-                    ->summarize(self::profitTotal()),
                 TextColumn::make('settlement')
                     ->label('القبض')
                     ->formatStateUsing(fn (InternalTransferSettlement|string|null $state): string => $state instanceof InternalTransferSettlement
@@ -190,7 +194,6 @@ class InternalTransferResource extends Resource
             ->defaultSort('id', 'desc')
             ->recordActions([
                 ViewAction::make(),
-                EditAction::make(),
                 static::receiveAction(),
                 static::cancelAction(),
             ]);
@@ -204,13 +207,5 @@ class InternalTransferResource extends Resource
             'view' => ViewInternalTransfer::route('/{record}'),
             'edit' => EditInternalTransfer::route('/{record}/edit'),
         ];
-    }
-
-    private static function profitTotal(): Sum
-    {
-        return Sum::make()
-            ->hiddenLabel()
-            ->numeric(decimalPlaces: 3)
-            ->query(fn ($query) => $query->where('status', '!=', InternalTransferStatus::Cancelled->value));
     }
 }

@@ -27,10 +27,10 @@ use App\Models\User;
 use App\Models\Voucher;
 use App\Models\WorkDay;
 use App\Services\ExchangeTradeService;
+use App\Support\CashierScreen;
 use App\Support\Numbers;
 use App\Support\OpeningPhase;
 use Filament\Actions\Action;
-use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
@@ -80,17 +80,21 @@ class ExchangeDealResource extends Resource
 
     public static function canEdit(Model $record): bool
     {
-        return $record instanceof ExchangeDeal && static::canRevise($record);
+        return false;
     }
 
     public static function canRevise(ExchangeDeal $deal): bool
+    {
+        return false;
+    }
+
+    public static function canCancel(ExchangeDeal $deal): bool
     {
         $user = Auth::user();
         $day = WorkDay::current();
 
         return $user instanceof User
             && $user->role === UserRole::Cashier
-            && $deal->type === TradeSide::Sell
             && $deal->status !== DealStatus::Cancelled
             && $day instanceof WorkDay
             && (int) $day->id === (int) $deal->work_day_id
@@ -117,15 +121,15 @@ class ExchangeDealResource extends Resource
             ->label('إلغاء')
             ->color('danger')
             ->requiresConfirmation()
-            ->modalHeading('إلغاء عملية البيع')
-            ->modalDescription('تُعاد العملة إلى العهدة ويُخصم مقابل الدينار، ويُحفظ سجل الإلغاء.')
-            ->visible(fn (ExchangeDeal $record): bool => static::canRevise($record))
+            ->modalHeading('إلغاء المعاملة')
+            ->modalDescription('يُعكس أثر المعاملة ويُحفظ رقم حركة الإلغاء. لا تُغلق النافذة قبل كتابة الرقم.')
+            ->visible(fn (ExchangeDeal $record): bool => static::canCancel($record))
             ->action(function (ExchangeDeal $record): void {
                 $user = Auth::user();
 
                 try {
                     ExchangeTradeService::cancelSale($record, $user instanceof User ? $user : null);
-                    Notification::make()->title('أُلغيت عملية البيع')->success()->send();
+                    Notification::make()->title('أُلغيت المعاملة')->success()->send();
                 } catch (ValidationException $exception) {
                     Notification::make()
                         ->title(collect($exception->errors())->flatten()->first())
@@ -344,16 +348,19 @@ class ExchangeDealResource extends Resource
                     ->label('المدفوع')
                     ->numeric(decimalPlaces: 3)
                     ->placeholder('—'),
-                TextColumn::make('cost_price')->label('التكلفة')->numeric(decimalPlaces: 3),
+                TextColumn::make('cost_price')
+                    ->label('التكلفة')
+                    ->numeric(decimalPlaces: 3)
+                    ->visible(fn (): bool => ! CashierScreen::isCashier()),
                 TextColumn::make('profit')
                     ->label('الربح')
                     ->numeric(decimalPlaces: 3)
-                    ->summarize(static::dayTotal(3)),
+                    ->summarize(static::dayTotal(3))
+                    ->visible(fn (): bool => ! CashierScreen::isCashier()),
             ])
             ->defaultSort('id', 'desc')
             ->recordActions([
                 ViewAction::make(),
-                EditAction::make(),
                 static::cancelAction(),
             ]);
     }
@@ -586,12 +593,20 @@ class ExchangeDealResource extends Resource
                     ->state(fn (DailyMovement $record): string => static::movementMoney(static::movementDeal($record)?->paid_amount, 3)),
                 TextColumn::make('deal_cost')
                     ->label('التكلفة')
+                    ->visible(fn (): bool => ! CashierScreen::isCashier())
                     ->state(fn (DailyMovement $record): string => static::movementMoney(static::movementDeal($record)?->cost_price, 3)),
                 TextColumn::make('deal_profit')
                     ->label('الربح')
+                    ->visible(fn (): bool => ! CashierScreen::isCashier())
                     ->state(fn (DailyMovement $record): string => static::movementMoney(static::movementDeal($record)?->profit, 3)),
             ])
-            ->description(fn (): string => 'إجمالي الدينار '.static::openDayDealTotal('lyd_amount').' — إجمالي الربح '.static::openDayDealTotal('profit'))
+            ->description(function (): string {
+                $total = 'إجمالي الدينار '.static::openDayDealTotal('lyd_amount');
+
+                return CashierScreen::isCashier()
+                    ? $total
+                    : $total.' — إجمالي الربح '.static::openDayDealTotal('profit');
+            })
             ->defaultSort('id', 'desc')
             ->recordUrl(function (DailyMovement $record): ?string {
                 $deal = static::movementDeal($record);
@@ -610,13 +625,6 @@ class ExchangeDealResource extends Resource
                         ? static::getUrl('view', ['record' => $deal])
                         : null)
                     ->visible(fn (DailyMovement $record): bool => static::movementDeal($record) instanceof ExchangeDeal),
-                Action::make('editDeal')
-                    ->label('تعديل')
-                    ->icon('heroicon-o-pencil-square')
-                    ->url(fn (DailyMovement $record): ?string => ($deal = static::movementDeal($record)) instanceof ExchangeDeal && static::canRevise($deal)
-                        ? static::getUrl('edit', ['record' => $deal])
-                        : null)
-                    ->visible(fn (DailyMovement $record): bool => ($deal = static::movementDeal($record)) instanceof ExchangeDeal && static::canRevise($deal)),
                 static::journalCancelAction(),
             ]);
     }
@@ -675,9 +683,9 @@ class ExchangeDealResource extends Resource
             ->label('إلغاء')
             ->color('danger')
             ->requiresConfirmation()
-            ->modalHeading('إلغاء عملية البيع')
-            ->modalDescription('تُعاد العملة إلى العهدة ويُخصم مقابل الدينار، ويُحفظ سجل الإلغاء.')
-            ->visible(fn (DailyMovement $record): bool => ($deal = static::movementDeal($record)) instanceof ExchangeDeal && static::canRevise($deal))
+            ->modalHeading('إلغاء المعاملة')
+            ->modalDescription('يُعكس أثر المعاملة ويُحفظ رقم حركة الإلغاء.')
+            ->visible(fn (DailyMovement $record): bool => ($deal = static::movementDeal($record)) instanceof ExchangeDeal && static::canCancel($deal))
             ->action(function (DailyMovement $record): void {
                 $deal = static::movementDeal($record);
                 $user = Auth::user();
@@ -688,7 +696,7 @@ class ExchangeDealResource extends Resource
 
                 try {
                     ExchangeTradeService::cancelSale($deal, $user instanceof User ? $user : null);
-                    Notification::make()->title('أُلغيت عملية البيع')->success()->send();
+                    Notification::make()->title('أُلغيت المعاملة')->success()->send();
                 } catch (ValidationException $exception) {
                     Notification::make()
                         ->title(collect($exception->errors())->flatten()->first())

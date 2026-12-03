@@ -11,6 +11,7 @@ use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
+use Filament\Support\Enums\Width;
 use Filament\View\PanelsRenderHook;
 use Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;
@@ -30,12 +31,14 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->breadcrumbs(false)
+            ->maxContentWidth(Width::Full)
             ->sidebarCollapsibleOnDesktop()
             ->login()
             ->profile(EditProfile::class, isSimple: false)
             ->brandName('نظام الصرافة')
             ->renderHook(PanelsRenderHook::SCRIPTS_AFTER, fn () => view('filament.enter-navigation'))
             ->renderHook(PanelsRenderHook::CONTENT_START, fn () => view('filament.opening-phase'))
+            ->renderHook(PanelsRenderHook::BODY_END, fn () => view('filament.movement-number-prompt'))
             ->resourceCreatePageRedirect('index')
             ->colors([
                 'primary' => Color::Amber,

@@ -168,14 +168,12 @@ class ExternalTransferTest extends TestCase
         $this->assertEqualsWithDelta(10800, $this->vaultLyd(), 0.001);
         $this->assertEqualsWithDelta(-76, $this->officeUsd(), 0.001);
 
-        try {
-            ExternalTransferService::cancel($received, $this->cashier);
-            $this->fail('توقع رفض إلغاء الحوالة المستلمة.');
-        } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('status', $exception->errors());
-        }
+        ExternalTransferService::cancel($received, $this->cashier);
 
-        $this->assertEqualsWithDelta(-76, $this->officeUsd(), 0.001);
+        $this->assertSame(InternalTransferStatus::Cancelled, $received->fresh()->status);
+        $this->assertEqualsWithDelta(10000, $this->vaultLyd(), 0.001);
+        $this->assertEqualsWithDelta(0, $this->officeUsd(), 0.001);
+        $this->assertTrue($received->dailyMovements()->where('kind', 'external_transfer_cancel')->exists());
     }
 
     public function test_outgoing_bank_and_cancellation_keep_the_office_balance_until_receipt(): void

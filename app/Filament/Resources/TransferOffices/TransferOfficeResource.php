@@ -5,6 +5,7 @@ namespace App\Filament\Resources\TransferOffices;
 use App\Filament\Concerns\ShowsInCashierDataLists;
 use App\Filament\Forms\CitySelect;
 use App\Filament\Forms\TextInput;
+use App\Support\CashierScreen;
 use App\Filament\Resources\TransferOffices\Pages\CreateTransferOffice;
 use App\Filament\Resources\TransferOffices\Pages\EditTransferOffice;
 use App\Filament\Resources\TransferOffices\Pages\ListTransferOffices;
@@ -86,9 +87,10 @@ class TransferOfficeResource extends Resource
                 ->numeric()
                 ->minValue(0)
                 ->step(0.000001)
+                ->visible(fn (): bool => ! CashierScreen::isCashier())
                 ->disabled(fn (string $operation, Get $get, ?TransferOffice $record): bool => static::costPriceIsLocked($operation, $get, $record))
-                ->dehydrated(fn (string $operation, Get $get, ?TransferOffice $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record))
-                ->required(fn (string $operation, Get $get, ?TransferOffice $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record)),
+                ->dehydrated(fn (string $operation, Get $get, ?TransferOffice $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record) && ! CashierScreen::isCashier())
+                ->required(fn (string $operation, Get $get, ?TransferOffice $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record) && ! CashierScreen::isCashier()),
         ]);
     }
 
@@ -100,7 +102,10 @@ class TransferOfficeResource extends Resource
                 TextColumn::make('city.name')->label('المدينة')->searchable(),
                 TextColumn::make('opening_balance')->label('الرصيد المنقول')->numeric(decimalPlaces: 3),
                 TextColumn::make('balance')->label('الرصيد الحالي')->numeric(decimalPlaces: 3),
-                TextColumn::make('cost_price')->label('سعر التكلفة')->numeric(decimalPlaces: 6),
+                TextColumn::make('cost_price')
+                    ->label('سعر التكلفة')
+                    ->numeric(decimalPlaces: 6)
+                    ->visible(fn (): bool => ! CashierScreen::isCashier()),
             ])
             ->defaultSort('name')
             ->recordActions([

@@ -1,0 +1,1 @@
+@livewire('movement-number-prompt')

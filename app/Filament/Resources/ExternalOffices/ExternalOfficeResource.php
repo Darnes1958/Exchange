@@ -14,6 +14,7 @@ use App\Models\Country;
 use App\Models\Currency;
 use App\Models\ExternalOffice;
 use App\Models\ExternalOfficeBalance;
+use App\Support\CashierScreen;
 use App\Support\OpeningPhase;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -138,9 +139,10 @@ class ExternalOfficeResource extends Resource
                         ->numeric()
                         ->minValue(0)
                         ->step(0.000001)
+                        ->visible(fn (): bool => ! CashierScreen::isCashier())
                         ->disabled(fn (string $operation, Get $get, mixed $record): bool => static::costPriceIsLocked($operation, $get, $record))
-                        ->dehydrated(fn (string $operation, Get $get, mixed $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record))
-                        ->required(fn (string $operation, Get $get, mixed $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record)),
+                        ->dehydrated(fn (string $operation, Get $get, mixed $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record) && ! CashierScreen::isCashier())
+                        ->required(fn (string $operation, Get $get, mixed $record): bool => $operation !== 'view' && ! static::costPriceIsLocked($operation, $get, $record) && ! CashierScreen::isCashier()),
                 ]),
         ]);
     }

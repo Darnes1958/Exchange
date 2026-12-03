@@ -18,7 +18,7 @@ class LocalBankAccountSelect
      * @param  (callable(Select): Select)|null  $configureAccount
      * @return list<Select>
      */
-    public static function make(string $accountField, callable $active, ?callable $configureAccount = null): array
+    public static function make(string $accountField, callable $active, ?callable $configureAccount = null, bool $inline = false): array
     {
         $account = Select::make($accountField)
             ->label('الحساب')
@@ -49,13 +49,13 @@ class LocalBankAccountSelect
                     ->pluck('account_number', 'id')
                     ->all();
             })
-            ->visible(fn (Get $get): bool => $active($get) && filled($get('local_bank_branch_id')))
+            ->visible(fn (Get $get): bool => $active($get) && ($inline || filled($get('local_bank_branch_id'))))
             ->required($active)
             ->dehydrated($active)
             ->searchable()
             ->preload()
             ->native(false)
-            ->helperText('حسابات الفرع المختار فقط.');
+            ->helperText($inline ? null : 'حسابات الفرع المختار فقط.');
 
         if ($configureAccount !== null) {
             $account = $configureAccount($account);
@@ -89,9 +89,23 @@ class LocalBankAccountSelect
                     $set('local_bank_id', $account->bankBranch->local_bank_id);
                     $set('local_bank_branch_id', $account->local_bank_branch_id);
                 })
-                ->afterStateUpdated(function (Set $set) use ($accountField): void {
+                ->afterStateUpdated(function (Set $set, mixed $state) use ($accountField): void {
                     $set('local_bank_branch_id', null);
                     $set($accountField, null);
+
+                    $branchId = self::soleBranchId($state);
+
+                    if ($branchId === null) {
+                        return;
+                    }
+
+                    $set('local_bank_branch_id', $branchId);
+
+                    $accountId = self::soleAccountId($branchId);
+
+                    if ($accountId !== null) {
+                        $set($accountField, $accountId);
+                    }
                 }),
             Select::make('local_bank_branch_id')
                 ->label('الفرع')
@@ -129,13 +143,52 @@ class LocalBankAccountSelect
                 ->live()
                 ->searchable()
                 ->native(false)
-                ->visible(fn (Get $get): bool => $active($get) && filled($get('local_bank_id')))
+                ->visible(fn (Get $get): bool => $active($get) && ($inline || filled($get('local_bank_id'))))
                 ->required($active)
-                ->afterStateUpdated(function (Set $set) use ($accountField): void {
+                ->afterStateUpdated(function (Set $set, mixed $state) use ($accountField): void {
                     $set($accountField, null);
+
+                    $accountId = self::soleAccountId($state);
+
+                    if ($accountId !== null) {
+                        $set($accountField, $accountId);
+                    }
                 })
-                ->helperText('فروع المصرف المختار فقط. تُضاف الفروع من شاشة المصرف بعد حفظه.'),
+                ->helperText($inline ? null : 'فروع المصرف المختار فقط. تُضاف الفروع من شاشة المصرف بعد حفظه.'),
             $account,
         ];
+    }
+
+    public static function soleBranchId(mixed $bankId): ?int
+    {
+        if (blank($bankId)) {
+            return null;
+        }
+
+        $ids = LocalBankBranch::query()
+            ->where('local_bank_id', $bankId)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->limit(2)
+            ->pluck('id');
+
+        return $ids->count() === 1 ? (int) $ids->first() : null;
+    }
+
+    public static function soleAccountId(mixed $branchId): ?int
+    {
+        if (blank($branchId)) {
+            return null;
+        }
+
+        $ids = BankAccount::query()
+            ->where('local_bank_branch_id', $branchId)
+            ->where('type', BankAccountType::Local->value)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->limit(2)
+            ->pluck('id');
+
+        return $ids->count() === 1 ? (int) $ids->first() : null;
     }
 }

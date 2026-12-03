@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Models\VisaCard;
 use App\Models\WorkDay;
 use App\Services\VisaCardService;
+use App\Support\CashierScreen;
 use App\Support\OpeningPhase;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
@@ -110,19 +111,27 @@ class VisaCardResource extends Resource
                         : (VisaCardStage::tryFrom((string) $state)?->label() ?? (string) $state))
                     ->color(fn (VisaCardStage|string|null $state): string => match (true) {
                         $state === VisaCardStage::Sold || $state === VisaCardStage::Sold->value => 'success',
+                        $state === VisaCardStage::Cancelled || $state === VisaCardStage::Cancelled->value => 'danger',
                         $state === VisaCardStage::Withdrawn || $state === VisaCardStage::Withdrawn->value => 'info',
                         $state === VisaCardStage::Loaded || $state === VisaCardStage::Deposited
                             || $state === VisaCardStage::Loaded->value || $state === VisaCardStage::Deposited->value => 'warning',
                         default => 'gray',
                     }),
                 TextColumn::make('usd_balance')->label('رصيد $')->numeric(decimalPlaces: 3),
-                TextColumn::make('total_cost')->label('التكلفة')->numeric(decimalPlaces: 3),
+                TextColumn::make('total_cost')
+                    ->label('التكلفة')
+                    ->numeric(decimalPlaces: 3)
+                    ->visible(fn (): bool => ! CashierScreen::isCashier()),
                 TextColumn::make('purchase_price')->label('الشراء')->numeric(decimalPlaces: 3),
-                TextColumn::make('profit')->label('الربح')->numeric(decimalPlaces: 3),
+                TextColumn::make('profit')
+                    ->label('الربح')
+                    ->numeric(decimalPlaces: 3)
+                    ->visible(fn (): bool => ! CashierScreen::isCashier()),
             ])
             ->defaultSort('id', 'desc')
             ->recordActions([
                 ViewAction::make(),
+                static::cancelAction(),
                 static::matchAction(),
                 static::reserveAction(),
                 static::depositAction(),
@@ -145,6 +154,22 @@ class VisaCardResource extends Resource
             'create' => CreateVisaCard::route('/create'),
             'view' => ViewVisaCard::route('/{record}'),
         ];
+    }
+
+    public static function cancelAction(): Action
+    {
+        return Action::make('cancelPurchase')
+            ->label('إلغاء')
+            ->color('danger')
+            ->requiresConfirmation()
+            ->modalHeading('إلغاء شراء البطاقة')
+            ->modalDescription('يُعاد مبلغ الشراء إلى عهدة الصراف ويُحفظ رقم حركة الإلغاء. الإلغاء متاح قبل أي حركة لاحقة.')
+            ->visible(fn (VisaCard $record): bool => static::canOperate()
+                && $record->stage !== VisaCardStage::Cancelled
+                && $record->events()->count() === 1)
+            ->action(function (VisaCard $record): void {
+                static::run(fn () => VisaCardService::cancel($record, Auth::user() instanceof User ? Auth::user() : null), 'أُلغيت البطاقة');
+            });
     }
 
     public static function matchAction(): Action
@@ -230,6 +255,7 @@ class VisaCardResource extends Resource
                 ),
                 Placeholder::make('cost_hint')
                     ->label('التكلفة الحالية')
+                    ->visible(fn (): bool => ! CashierScreen::isCashier())
                     ->content(fn (VisaCard $record): string => number_format((float) $record->total_cost, 3, '.', ',')),
             ])
             ->action(function (VisaCard $record, array $data): void {

@@ -10,6 +10,7 @@ use App\Models\DailyMovement;
 use App\Models\DailyMovementCounter;
 use App\Models\User;
 use App\Models\WorkDay;
+use App\Support\CashierMovementNotice;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 
@@ -75,7 +76,7 @@ class DailyMovementService
     ): DailyMovement {
         $sequence = self::nextSequence($workDay, $actor, $prefix);
 
-        return DailyMovement::query()->create([
+        $movement = DailyMovement::query()->create([
             'work_day_id' => $workDay->id,
             'branch_id' => $branchId,
             'actor_type' => $actorType,
@@ -91,6 +92,17 @@ class DailyMovementService
             'movable_type' => $subject->getMorphClass(),
             'movable_id' => $subject->getKey(),
         ]);
+
+        if ($prefix === DailyMovementPrefix::Cashier) {
+            $connection = $movement->getConnectionName();
+            CashierMovementNotice::remember(
+                is_string($connection) && $connection !== '' ? $connection : (string) config('database.default'),
+                (string) $movement->serial,
+                $title,
+            );
+        }
+
+        return $movement;
     }
 
     private static function nextSequence(WorkDay $workDay, User $actor, DailyMovementPrefix $prefix): int

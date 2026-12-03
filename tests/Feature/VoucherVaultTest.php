@@ -192,8 +192,15 @@ class VoucherVaultTest extends TestCase
         $this->assertSame($cashierVault->id, (int) $receipt->cashier_vault_id);
         $this->assertSame($lyd->id, (int) $receipt->currency_id);
         $this->assertEquals(30.0, $this->cashierUsd($cashierVault->id, $lyd->id));
-        $receipt->fill(['amount' => 4])->save();
-        $this->assertEquals(24.0, $this->cashierUsd($cashierVault->id, $lyd->id));
+
+        try {
+            $receipt->fill(['amount' => 4])->save();
+            $this->fail('لا يمكن تعديل إيصال الصراف.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('amount', $exception->errors());
+        }
+
+        $this->assertEquals(30.0, $this->cashierUsd($cashierVault->id, $lyd->id));
 
         try {
             Voucher::query()->create([
@@ -207,9 +214,11 @@ class VoucherVaultTest extends TestCase
             $this->assertArrayHasKey('amount', $exception->errors());
         }
 
-        $this->assertEquals(24.0, $this->cashierUsd($cashierVault->id, $lyd->id));
-        $receipt->delete();
+        $this->assertEquals(30.0, $this->cashierUsd($cashierVault->id, $lyd->id));
+        $receipt->cancel($cashier);
         $this->assertEquals(20.0, $this->cashierUsd($cashierVault->id, $lyd->id));
+        $this->assertTrue($receipt->isCancelled());
+        $this->assertTrue($receipt->dailyMovements()->where('kind', 'voucher_cancel')->exists());
 
         $linked = Voucher::query()->create([
             'type' => VoucherType::Receipt,

@@ -110,6 +110,55 @@ class VisaCardService
         });
     }
 
+    public static function cancel(VisaCard $card, ?User $user): VisaCard
+    {
+        OpeningPhase::assertOperationsAllowed();
+
+        $connection = (new VisaCard)->getConnectionName();
+
+        return DB::connection($connection)->transaction(function () use ($card, $user): VisaCard {
+            [$user, $workDay, $vault] = self::cashierContext($user, 'لا يمكن إلغاء البطاقة قبل افتتاح العمل اليومي.');
+            $locked = VisaCard::query()->lockForUpdate()->find($card->id);
+
+            if (! $locked instanceof VisaCard || $locked->stage === VisaCardStage::Cancelled) {
+                throw ValidationException::withMessages([
+                    'stage' => 'البطاقة ملغاة.',
+                ]);
+            }
+
+            if ((int) $locked->work_day_id !== (int) $workDay->id || (int) $locked->user_id !== (int) $user->id || (int) $locked->cashier_vault_id !== (int) $vault->id) {
+                throw ValidationException::withMessages([
+                    'stage' => 'الإلغاء لصراف البطاقة وفي يوم عملها المفتوح فقط.',
+                ]);
+            }
+
+            $events = $locked->events()->lockForUpdate()->get();
+            $onlyPurchase = $events->count() === 1
+                && ($events->first()?->type === VisaCardEventType::Purchase);
+
+            if (! $onlyPurchase) {
+                throw ValidationException::withMessages([
+                    'stage' => 'لا يمكن إلغاء البطاقة بعد تسجيل حركة لاحقة. الإلغاء متاح لشراء البطاقة فقط قبل المطابقة أو الإيداع أو البيع.',
+                ]);
+            }
+
+            self::payLyd($vault, self::money($locked->purchase_price), VisaCardSettlement::Cash, null, true, 'purchase_price');
+            $locked->stage = VisaCardStage::Cancelled;
+            $locked->save();
+
+            self::event($locked, $user, $workDay, $vault, [
+                'type' => VisaCardEventType::Cancel,
+                'stage' => VisaCardStage::Cancelled,
+                'event_date' => $workDay->work_date?->toDateString() ?? now()->toDateString(),
+                'lyd_amount' => $locked->purchase_price,
+                'usd_amount' => $locked->usd_balance,
+                'settlement' => VisaCardSettlement::Cash,
+            ]);
+
+            return $locked;
+        });
+    }
+
     /**
      * @param  array<string, mixed>  $data
      */

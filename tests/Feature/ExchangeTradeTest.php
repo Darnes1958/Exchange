@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\BranchMode;
 use App\Enums\DealLogAction;
 use App\Enums\DealStatus;
+use App\Enums\DailyMovementKind;
 use App\Enums\TradeSide;
 use App\Enums\UserRole;
 use App\Enums\WorkDayStatus;
@@ -271,33 +272,32 @@ class ExchangeTradeTest extends TestCase
         ], $this->cashier);
 
         $this->assertSame(1, ExchangeDealResource::getEloquentQuery()->count());
+        $this->assertTrue(ExchangeDealResource::canCancel($deal));
+        $this->assertFalse(ExchangeDealResource::canEdit($deal));
 
-        $deal = ExchangeTradeService::updateSale($deal, [
-            'customer_id' => $this->customer->id,
-            'currency_id' => $this->usd->id,
-            'quantity' => 8,
-            'rate' => 6,
-            'payment' => 'cash',
-        ], $this->cashier);
-
-        $this->assertEqualsWithDelta(48, (float) $deal->lyd_amount, 0.001);
-        $this->assertEqualsWithDelta(5, (float) $deal->cost_price, 0.000001);
-        $this->assertEqualsWithDelta(8, (float) $deal->profit, 0.001);
-        $this->assertEqualsWithDelta(32, $this->cashierAmount($this->cashierVault, $this->usd), 0.001);
-        $this->assertEqualsWithDelta(58, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
-
-        $editLog = ExchangeDealLog::query()->first();
-        $this->assertSame(DealLogAction::Edit, $editLog->action);
-        $this->assertSame('10.000', $editLog->before['quantity']);
-        $this->assertStringContainsString('الكمية', $editLog->details);
-        $this->assertStringContainsString('8.000', $editLog->details);
+        try {
+            ExchangeTradeService::updateSale($deal, [
+                'customer_id' => $this->customer->id,
+                'currency_id' => $this->usd->id,
+                'quantity' => 8,
+                'rate' => 6,
+                'payment' => 'cash',
+            ], $this->cashier);
+            $this->fail('لا يمكن تعديل المعاملة.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('إلغاؤها', $exception->errors()['type'][0]);
+        }
 
         $deal = ExchangeTradeService::cancelSale($deal, $this->cashier);
         $this->assertSame(DealStatus::Cancelled, $deal->status);
         $this->assertEqualsWithDelta(40, $this->cashierAmount($this->cashierVault, $this->usd), 0.001);
         $this->assertEqualsWithDelta(10, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
         $this->assertSame(DealLogAction::Cancel, ExchangeDealLog::query()->latest('id')->first()->action);
-        $this->assertFalse(ExchangeDealResource::canRevise($deal));
+        $this->assertFalse(ExchangeDealResource::canCancel($deal));
+        $this->assertSame(
+            [DailyMovementKind::ExchangeDeal->value, DailyMovementKind::ExchangeDealCancel->value],
+            $deal->dailyMovements()->orderBy('id')->pluck('kind')->map->value->all(),
+        );
 
         WorkDay::query()->update(['status' => WorkDayStatus::Closed]);
         $this->assertSame(0, ExchangeDealResource::getEloquentQuery()->count());
@@ -369,43 +369,6 @@ class ExchangeTradeTest extends TestCase
         $this->assertEqualsWithDelta(20, (float) $voucher->lyd_amount, 0.001);
         $this->assertEqualsWithDelta(35, $this->customerLydBalance($named), 0.001);
 
-        $deal = ExchangeTradeService::updateSale($deal, [
-            'customer_id' => $named->id,
-            'currency_id' => $this->usd->id,
-            'quantity' => 10,
-            'rate' => '5.500',
-            'paid_amount' => 0,
-        ], $this->cashier);
-
-        $this->assertEqualsWithDelta(0, (float) $deal->paid_amount, 0.001);
-        $this->assertEqualsWithDelta(100, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
-        $this->assertSame(0, Voucher::query()->where('exchange_deal_id', $deal->id)->count());
-        $this->assertEqualsWithDelta(55, $this->customerLydBalance($named), 0.001);
-
-        $deal = ExchangeTradeService::updateSale($deal, [
-            'customer_id' => $named->id,
-            'currency_id' => $this->usd->id,
-            'quantity' => 10,
-            'rate' => '5.500',
-            'paid_amount' => 15,
-        ], $this->cashier);
-
-        $this->assertEqualsWithDelta(115, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
-        $this->assertEqualsWithDelta(15, (float) Voucher::query()->where('exchange_deal_id', $deal->id)->value('amount'), 0.001);
-        $this->assertEqualsWithDelta(40, $this->customerLydBalance($named), 0.001);
-
-        $deal = ExchangeTradeService::updateSale($deal, [
-            'customer_id' => $named->id,
-            'currency_id' => $this->usd->id,
-            'quantity' => 10,
-            'rate' => 6,
-            'paid_amount' => 15,
-        ], $this->cashier);
-
-        $this->assertEqualsWithDelta(60, (float) $deal->lyd_amount, 0.001);
-        $this->assertEqualsWithDelta(45, $this->customerLydBalance($named), 0.001);
-        $this->assertEqualsWithDelta(115, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
-
         ExchangeTradeService::cancelSale($deal, $this->cashier);
         $this->assertEqualsWithDelta(40, $this->cashierAmount($this->cashierVault, $this->usd), 0.001);
         $this->assertEqualsWithDelta(100, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
@@ -442,6 +405,14 @@ class ExchangeTradeTest extends TestCase
         $this->assertEqualsWithDelta(4, (float) $payment->lyd_amount, 0.001);
         $this->assertEqualsWithDelta(96, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
         $this->assertEqualsWithDelta(-11, $this->customerLydBalance($named), 0.001);
+
+        ExchangeTradeService::cancelSale($paidBuy, $this->cashier);
+        $this->assertSame(DealStatus::Cancelled, $paidBuy->fresh()->status);
+        $this->assertEqualsWithDelta(41, $this->cashierAmount($this->cashierVault, $this->usd), 0.001);
+        $this->assertEqualsWithDelta(100, $this->cashierAmount($this->cashierVault, $this->lyd), 0.001);
+        $this->assertSame(0, Voucher::query()->where('exchange_deal_id', $paidBuy->id)->count());
+        $this->assertEqualsWithDelta(-5, $this->customerLydBalance($named), 0.001);
+        $this->assertTrue($paidBuy->dailyMovements()->where('kind', DailyMovementKind::ExchangeDealCancel->value)->exists());
     }
 
     private function customerLydBalance(Customer $customer): float

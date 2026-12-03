@@ -31,6 +31,7 @@ class ExchangeDeal extends CompanyModel
         'user_name',
         'notes',
         'status',
+        'account_to_cash',
     ];
 
     protected function casts(): array
@@ -39,6 +40,7 @@ class ExchangeDeal extends CompanyModel
             'type' => TradeSide::class,
             'payment' => DealPayment::class,
             'status' => DealStatus::class,
+            'account_to_cash' => 'boolean',
             'quantity' => 'decimal:3',
             'rate' => 'decimal:6',
             'lyd_amount' => 'decimal:3',

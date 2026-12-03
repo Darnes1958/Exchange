@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ExternalOffices\RelationManagers;
 
+use App\Support\CashierScreen;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -25,7 +26,10 @@ class ExternalOfficeBalancesRelationManager extends RelationManager
                 TextColumn::make('currency.name')->label('الاسم'),
                 TextColumn::make('opening_balance')->label('الرصيد المنقول')->numeric(decimalPlaces: 3),
                 TextColumn::make('balance')->label('الرصيد الحالي')->numeric(decimalPlaces: 3),
-                TextColumn::make('cost_price')->label('سعر التكلفة')->numeric(decimalPlaces: 6),
+                TextColumn::make('cost_price')
+                    ->label('سعر التكلفة')
+                    ->numeric(decimalPlaces: 6)
+                    ->visible(fn (): bool => ! CashierScreen::isCashier()),
             ])
             ->defaultSort('id')
             ->headerActions([])
