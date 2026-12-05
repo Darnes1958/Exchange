@@ -12,6 +12,7 @@ use App\Filament\Resources\ExternalWithdrawals\Pages\ListExternalWithdrawals;
 use App\Filament\Resources\ExternalWithdrawals\Pages\ViewExternalWithdrawal;
 use App\Models\ExternalBankMovement;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Filament\Actions\ViewAction;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -50,7 +51,7 @@ class ExternalWithdrawalResource extends Resource
 
     public static function canCreate(): bool
     {
-        return ! OpeningPhase::active() && parent::canCreate();
+        return ! OpeningPhase::active() && ! WorkDayGate::blocksOperations() && parent::canCreate();
     }
 
     public static function getEloquentQuery(): Builder

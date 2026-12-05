@@ -37,6 +37,7 @@ class AdminPanelProvider extends PanelProvider
             ->profile(EditProfile::class, isSimple: false)
             ->brandName('نظام الصرافة')
             ->renderHook(PanelsRenderHook::SCRIPTS_AFTER, fn () => view('filament.enter-navigation'))
+            ->renderHook(PanelsRenderHook::GLOBAL_SEARCH_BEFORE, fn () => view('filament.topbar-user'))
             ->renderHook(PanelsRenderHook::CONTENT_START, fn () => view('filament.opening-phase'))
             ->renderHook(PanelsRenderHook::BODY_END, fn () => view('filament.movement-number-prompt'))
             ->resourceCreatePageRedirect('index')

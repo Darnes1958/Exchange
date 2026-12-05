@@ -17,6 +17,8 @@ use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\ExternalTransferService;
 use App\Support\OpeningPhase;
+use App\Support\TransferReference;
+use App\Support\WorkDayGate;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
@@ -62,7 +64,7 @@ class ExternalTransferResource extends Resource
 
     public static function canCreate(): bool
     {
-        return ! OpeningPhase::active() && parent::canCreate();
+        return ! OpeningPhase::active() && ! WorkDayGate::blocksOperations() && parent::canCreate();
     }
 
     public static function canRevise(ExternalTransfer $transfer): bool
@@ -84,6 +86,7 @@ class ExternalTransferResource extends Resource
         return $cancellable
             && $user instanceof User
             && $user->role === UserRole::Cashier
+            && ! WorkDayGate::blocksOperations()
             && $day instanceof WorkDay
             && (int) $day->id === (int) $transfer->work_day_id
             && (int) $transfer->user_id === (int) $user->id;
@@ -97,6 +100,7 @@ class ExternalTransferResource extends Resource
             && $user->role === UserRole::Cashier
             && $transfer->direction === InternalTransferDirection::Outgoing
             && $transfer->status === InternalTransferStatus::Pending
+            && ! WorkDayGate::blocksOperations()
             && WorkDay::current() instanceof WorkDay;
     }
 
@@ -163,7 +167,11 @@ class ExternalTransferResource extends Resource
         return $table
             ->columns([
                 TextColumn::make('dailyMovement.serial')->label('الحركة')->placeholder('—')->searchable(),
-                TextColumn::make('reference')->label('الإشاري')->searchable(),
+                TextColumn::make('reference')
+                    ->label('الإشاري')
+                    ->searchable()
+                    ->html()
+                    ->formatStateUsing(fn (mixed $state): string => TransferReference::markup((string) $state)),
                 TextColumn::make('office.name')->label('المكتب')->searchable(),
                 TextColumn::make('currency.code')->label('العملة'),
                 TextColumn::make('amount')->label('المبلغ')->numeric(decimalPlaces: 3),

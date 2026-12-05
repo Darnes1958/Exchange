@@ -11,6 +11,7 @@ use App\Enums\InternalTransferStatus;
 use App\Enums\OutgoingCommission;
 use App\Enums\UserRole;
 use App\Enums\WorkDayStatus;
+use App\Filament\Resources\InternalTransfers\Pages\CreateInternalTransfer;
 use App\Models\BankAccount;
 use App\Models\BankAccountBalance;
 use App\Models\Branch;
@@ -24,10 +25,13 @@ use App\Models\TransferOffice;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\InternalTransferService;
+use App\Support\TransferReference;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class InternalTransferTest extends TestCase
@@ -162,6 +166,31 @@ class InternalTransferTest extends TestCase
         $this->assertEqualsWithDelta(1000, $this->vaultLyd(), 0.001);
         $this->assertEqualsWithDelta(0, $this->officeBalance(), 0.001);
         $this->assertTrue($received->dailyMovements()->where('kind', 'internal_transfer_cancel')->exists());
+    }
+
+    public function test_an_outgoing_reference_is_issued_for_the_day_and_an_incoming_one_stays_typed(): void
+    {
+        $first = InternalTransferService::post($this->outgoing(10, 1, OutgoingCommission::Added, InternalTransferSettlement::Cash), $this->cashier);
+        $second = InternalTransferService::post($this->outgoing(10, 1, OutgoingCommission::Added, InternalTransferSettlement::Cash), $this->cashier);
+        InternalTransferService::cancel($second, $this->cashier);
+        $third = InternalTransferService::post($this->outgoing(10, 1, OutgoingCommission::Added, InternalTransferSettlement::Cash), $this->cashier);
+        $incoming = InternalTransferService::post($this->incoming(10, 0, IncomingCommission::Deducted), $this->cashier);
+
+        $prefix = TransferReference::prefix('L');
+
+        $this->assertSame($prefix.'1', $first->reference);
+        $this->assertSame($prefix.'2', $second->reference);
+        $this->assertSame($prefix.'3', $third->reference);
+        $this->assertSame('وارد-10', $incoming->reference);
+        $this->assertSame('LSA-05-12-', TransferReference::prefix('L', Carbon::parse('2026-12-05')));
+        $this->assertSame('FSU-06-12-', TransferReference::prefix('F', Carbon::parse('2026-12-06')));
+        $this->assertSame('LMO-07-12-', TransferReference::prefix('L', Carbon::parse('2026-12-07')));
+
+        Livewire::test(CreateInternalTransfer::class)
+            ->assertSuccessful()
+            ->fillForm(['direction' => InternalTransferDirection::Outgoing->value])
+            ->assertSee($prefix.'4')
+            ->assertSee('dir="ltr"', false);
     }
 
     public function test_outgoing_bank_and_cancellation_keep_the_office_balance_until_receipt(): void

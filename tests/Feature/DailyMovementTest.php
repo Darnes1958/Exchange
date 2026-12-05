@@ -415,6 +415,8 @@ class DailyMovementTest extends TestCase
             $table->foreignId('custody_handover_id')->constrained('custody_handovers')->cascadeOnDelete();
             $table->foreignId('currency_id')->constrained('currencies');
             $table->decimal('amount', 18, 3);
+            $table->decimal('expected_amount', 18, 3)->nullable();
+            $table->decimal('variance_amount', 18, 3)->nullable();
             $table->timestamps();
             $table->unique(['custody_handover_id', 'currency_id']);
         });

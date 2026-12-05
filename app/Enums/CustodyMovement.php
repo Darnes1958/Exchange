@@ -10,8 +10,8 @@ enum CustodyMovement: string
     public function label(): string
     {
         return match ($this) {
-            self::Issue => 'تسليم للصراف',
-            self::Return => 'إرجاع للخزينة',
+            self::Issue => 'تسليم عهدة',
+            self::Return => 'استلام عهدة',
         };
     }
 

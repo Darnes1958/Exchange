@@ -18,6 +18,7 @@ use App\Models\ExchangeDeal;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -31,6 +32,7 @@ class AccountToCashService
     public static function execute(array $data, ?User $user): array
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExchangeDeal)->getConnectionName();
 
@@ -130,6 +132,7 @@ class AccountToCashService
     public static function cancel(ExchangeDeal $deal, ?User $user): ExchangeDeal
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExchangeDeal)->getConnectionName();
 

@@ -10,6 +10,7 @@ use App\Services\CustomerBalanceLedger;
 use App\Services\DailyMovementService;
 use App\Services\VoucherCash;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -71,6 +72,9 @@ class Voucher extends CompanyModel
 
     public function cancel(User $user): void
     {
+        OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
+
         if ($user->role !== UserRole::Cashier) {
             throw ValidationException::withMessages([
                 'amount' => 'إلغاء الإيصال للصراف فقط.',
@@ -124,6 +128,7 @@ class Voucher extends CompanyModel
     {
         static::saving(function (Voucher $voucher): void {
             OpeningPhase::assertOperationsAllowed();
+            WorkDayGate::assertToday();
             $voucher->applyLydCounterpart();
             VoucherCash::prepare($voucher);
         });
@@ -161,6 +166,9 @@ class Voucher extends CompanyModel
         });
 
         static::deleting(function (Voucher $voucher): void {
+            OpeningPhase::assertOperationsAllowed();
+            WorkDayGate::assertToday();
+
             $user = Auth::user();
 
             if ($user instanceof User && $user->role === UserRole::Cashier && blank($voucher->exchange_deal_id)) {

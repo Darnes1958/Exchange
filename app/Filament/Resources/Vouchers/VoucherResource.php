@@ -14,6 +14,7 @@ use App\Filament\Resources\Vouchers\Pages\ViewVoucher;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -53,7 +54,7 @@ class VoucherResource extends Resource
 
     public static function canCreate(): bool
     {
-        return ! OpeningPhase::active() && parent::canCreate();
+        return ! OpeningPhase::active() && ! WorkDayGate::blocksOperations() && parent::canCreate();
     }
 
     public static function canEdit(Model $record): bool

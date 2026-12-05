@@ -8,6 +8,7 @@ use App\Enums\DealPayment;
 use App\Enums\DealStatus;
 use App\Enums\TradeSide;
 use App\Enums\UserRole;
+use App\Enums\VoucherType;
 use App\Enums\WorkDayStatus;
 use App\Models\BankAccount;
 use App\Models\CashierVault;
@@ -21,8 +22,8 @@ use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Models\WorkDay;
-use App\Enums\VoucherType;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -35,6 +36,7 @@ class ExchangeTradeService
     public static function trade(array $data, ?User $user): ExchangeDeal
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExchangeDeal)->getConnectionName();
 
@@ -217,6 +219,7 @@ class ExchangeTradeService
         }
 
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExchangeDeal)->getConnectionName();
 
@@ -244,6 +247,7 @@ class ExchangeTradeService
     private static function cancelBuy(ExchangeDeal $deal, ?User $user): ExchangeDeal
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExchangeDeal)->getConnectionName();
 

@@ -9,8 +9,10 @@ use App\Enums\OutgoingCommission;
 use App\Filament\Forms\CitySelect;
 use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
+use App\Models\InternalTransfer;
 use App\Models\TransferOffice;
 use App\Services\InternalTransferService;
+use App\Support\TransferReference;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Radio;
@@ -19,6 +21,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\HtmlString;
 
 class InternalTransferForm
 {
@@ -81,10 +84,19 @@ class InternalTransferForm
                 }),
             TextInput::make('reference')
                 ->label('إشاري الحوالة')
-                ->required()
+                ->required(fn (Get $get, string $operation): bool => $operation === 'create' && ! self::outgoing($get))
+                ->visible(fn (Get $get, string $operation): bool => $operation !== 'create' || ! self::outgoing($get))
+                ->disabled(fn (string $operation): bool => $operation !== 'create')
+                ->dehydrated(fn (Get $get, string $operation): bool => $operation === 'create' && ! self::outgoing($get))
                 ->maxLength(255)
                 ->autofocus()
                 ->extraInputAttributes(['data-initial-focus' => '1']),
+            Placeholder::make('outgoing_reference')
+                ->label('إشاري الحوالة')
+                ->visible(fn (Get $get, string $operation): bool => $operation === 'create' && self::outgoing($get))
+                ->content(fn (): HtmlString => new HtmlString(
+                    TransferReference::markup(TransferReference::peek('L', InternalTransfer::class))
+                )),
             TextInput::make('sender_name')
                 ->label('الاسم')
                 ->required()

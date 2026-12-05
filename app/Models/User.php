@@ -214,6 +214,19 @@ class User extends Authenticatable implements FilamentUser, HasAvatar, MustVerif
         return in_array($this->role, [UserRole::Admin, UserRole::Cashier], true);
     }
 
+    public function screenTitle(): string
+    {
+        $screen = match ($this->role) {
+            UserRole::Cashier => 'الصراف',
+            UserRole::Admin => 'المدير',
+            UserRole::SupperAdmin => 'المدير العام',
+            UserRole::Prog => 'المبرمج',
+            default => '',
+        };
+
+        return 'شاشة '.$screen.' : '.$this->name;
+    }
+
     public function getConnectionName(): ?string
     {
         return (string) config('exchange.central_connection', config('database.default'));

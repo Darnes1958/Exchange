@@ -21,6 +21,8 @@ use App\Models\ExternalTransfer;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Support\OpeningPhase;
+use App\Support\TransferReference;
+use App\Support\WorkDayGate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -32,6 +34,7 @@ class ExternalTransferService
     public static function post(array $data, ?User $user): ExternalTransfer
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExternalTransfer)->getConnectionName();
 
@@ -115,6 +118,7 @@ class ExternalTransferService
     public static function cancel(ExternalTransfer $transfer, ?User $user): ExternalTransfer
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExternalTransfer)->getConnectionName();
 
@@ -145,6 +149,7 @@ class ExternalTransferService
     public static function receive(ExternalTransfer $transfer, ?User $user): ExternalTransfer
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExternalTransfer)->getConnectionName();
 
@@ -467,7 +472,9 @@ class ExternalTransferService
      */
     private static function party(InternalTransferDirection $direction, array $data): array
     {
-        $reference = trim((string) ($data['reference'] ?? ''));
+        $reference = $direction === InternalTransferDirection::Outgoing
+            ? TransferReference::issue('F', ExternalTransfer::class)
+            : trim((string) ($data['reference'] ?? ''));
         $name = trim((string) ($data['sender_name'] ?? ''));
         $phone = trim((string) ($data['sender_phone'] ?? ''));
         $identity = trim((string) ($data['sender_identity'] ?? ''));

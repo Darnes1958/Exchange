@@ -24,6 +24,7 @@ use App\Models\VisaCardHolder;
 use App\Models\VisaSupplier;
 use App\Models\WorkDay;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -36,6 +37,7 @@ class VisaCardService
     public static function purchase(array $data, ?User $user): VisaCard
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new VisaCard)->getConnectionName();
 
@@ -113,6 +115,7 @@ class VisaCardService
     public static function cancel(VisaCard $card, ?User $user): VisaCard
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new VisaCard)->getConnectionName();
 
@@ -181,6 +184,7 @@ class VisaCardService
     public static function deposit(VisaCard $card, array $data, ?User $user): VisaCard
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new VisaCard)->getConnectionName();
 
@@ -241,6 +245,7 @@ class VisaCardService
     public static function sell(VisaCard $card, array $data, ?User $user): VisaCard
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new VisaCard)->getConnectionName();
 
@@ -299,6 +304,7 @@ class VisaCardService
     public static function withdraw(VisaCard $card, array $data, ?User $user): VisaCard
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new VisaCard)->getConnectionName();
 
@@ -368,6 +374,7 @@ class VisaCardService
         bool $allowBank,
     ): VisaCard {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new VisaCard)->getConnectionName();
 

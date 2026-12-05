@@ -68,7 +68,7 @@ class DailyMovement extends CompanyModel
     {
         $movable = $this->movable;
 
-        if ($movable instanceof ExchangeDeal || $movable instanceof ExternalTransfer || $movable instanceof ExternalBankMovement || $movable instanceof Voucher) {
+        if ($movable instanceof ExchangeDeal || $movable instanceof ExternalTransfer || $movable instanceof ExternalBankMovement || $movable instanceof Voucher || $movable instanceof BankTransfer || $movable instanceof BankOperation) {
             $movable->loadMissing('currency');
             $code = strtoupper(trim((string) ($movable->currency?->code ?? '')));
 

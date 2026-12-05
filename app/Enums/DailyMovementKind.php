@@ -26,12 +26,14 @@ enum DailyMovementKind: string
     case VoucherCancel = 'voucher_cancel';
     case ExternalBankDeposit = 'external_bank_deposit';
     case ExternalBankWithdrawal = 'external_bank_withdrawal';
+    case BankTransfer = 'bank_transfer';
+    case BankOperation = 'bank_operation';
 
     public function label(): string
     {
         return match ($this) {
             self::CustodyIssue => 'تسليم عهدة',
-            self::CustodyReturn => 'إرجاع عهدة',
+            self::CustodyReturn => 'استلام عهدة',
             self::VoucherReceipt => 'إيصال قبض',
             self::VoucherPayment => 'إيصال دفع',
             self::ExchangeDeal => 'صرف عملة',
@@ -52,6 +54,8 @@ enum DailyMovementKind: string
             self::VoucherCancel => 'إلغاء إيصال',
             self::ExternalBankDeposit => 'إيداع حساب خارجي',
             self::ExternalBankWithdrawal => 'سحب حساب خارجي',
+            self::BankTransfer => 'تحويل مصرفي',
+            self::BankOperation => 'عملية مصرفية',
         };
     }
 

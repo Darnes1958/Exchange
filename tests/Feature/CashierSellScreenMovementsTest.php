@@ -99,6 +99,8 @@ class CashierSellScreenMovementsTest extends TestCase
             $table->unsignedBigInteger('custody_handover_id');
             $table->unsignedBigInteger('currency_id');
             $table->decimal('amount', 18, 3);
+            $table->decimal('expected_amount', 18, 3)->nullable();
+            $table->decimal('variance_amount', 18, 3)->nullable();
             $table->timestamps();
         });
         Schema::create('vouchers', function (Blueprint $table): void {

@@ -22,6 +22,7 @@ use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -33,6 +34,7 @@ class ExternalBankMovementService
     public static function post(array $data, ?User $user): ExternalBankMovement
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new ExternalBankMovement)->getConnectionName();
 

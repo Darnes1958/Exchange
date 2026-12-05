@@ -25,6 +25,7 @@ use App\Models\LocalBankBranch;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\ExternalTransferService;
+use App\Support\TransferReference;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
@@ -153,6 +154,8 @@ class ExternalTransferTest extends TestCase
     public function test_outgoing_cash_hits_the_vault_now_and_the_office_when_received(): void
     {
         $pending = ExternalTransferService::post($this->outgoing(80, 10, 40, OutgoingCommission::Deducted, InternalTransferSettlement::Cash), $this->cashier);
+
+        $this->assertSame(TransferReference::prefix('F').'1', $pending->reference);
 
         $this->assertSame(InternalTransferStatus::Pending, $pending->status);
         $this->assertEqualsWithDelta(800, (float) $pending->lyd_amount, 0.001);

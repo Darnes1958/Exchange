@@ -20,6 +20,8 @@ use App\Models\TransferOffice;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Support\OpeningPhase;
+use App\Support\TransferReference;
+use App\Support\WorkDayGate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -31,6 +33,7 @@ class InternalTransferService
     public static function post(array $data, ?User $user): InternalTransfer
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new InternalTransfer)->getConnectionName();
 
@@ -109,6 +112,7 @@ class InternalTransferService
     public static function cancel(InternalTransfer $transfer, ?User $user): InternalTransfer
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new InternalTransfer)->getConnectionName();
 
@@ -139,6 +143,7 @@ class InternalTransferService
     public static function receive(InternalTransfer $transfer, ?User $user): InternalTransfer
     {
         OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
 
         $connection = (new InternalTransfer)->getConnectionName();
 
@@ -433,7 +438,9 @@ class InternalTransferService
      */
     private static function party(InternalTransferDirection $direction, array $data): array
     {
-        $reference = trim((string) ($data['reference'] ?? ''));
+        $reference = $direction === InternalTransferDirection::Outgoing
+            ? TransferReference::issue('L', InternalTransfer::class)
+            : trim((string) ($data['reference'] ?? ''));
         $name = trim((string) ($data['sender_name'] ?? ''));
         $phone = trim((string) ($data['sender_phone'] ?? ''));
         $identity = trim((string) ($data['sender_identity'] ?? ''));

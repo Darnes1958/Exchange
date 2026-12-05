@@ -18,6 +18,7 @@ use App\Models\WorkDay;
 use App\Services\VisaCardService;
 use App\Support\CashierScreen;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
@@ -58,7 +59,10 @@ class VisaCardResource extends Resource
     {
         $user = Auth::user();
 
-        return $user instanceof User && $user->role === UserRole::Cashier && ! OpeningPhase::active();
+        return $user instanceof User
+            && $user->role === UserRole::Cashier
+            && ! OpeningPhase::active()
+            && ! WorkDayGate::blocksOperations();
     }
 
     public static function canEdit(Model $record): bool
@@ -77,6 +81,7 @@ class VisaCardResource extends Resource
 
         return $user instanceof User
             && $user->role === UserRole::Cashier
+            && ! WorkDayGate::blocksOperations()
             && WorkDay::current() instanceof WorkDay;
     }
 

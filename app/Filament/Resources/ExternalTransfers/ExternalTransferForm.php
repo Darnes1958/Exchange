@@ -7,13 +7,15 @@ use App\Enums\InternalTransferDirection;
 use App\Enums\InternalTransferSettlement;
 use App\Enums\OutgoingCommission;
 use App\Filament\Forms\CountrySelect;
-use App\Filament\Forms\TextInput;
 use App\Filament\Forms\LocalBankAccountSelect;
+use App\Filament\Forms\TextInput;
 use App\Models\Country;
 use App\Models\Currency;
 use App\Models\ExternalOffice;
+use App\Models\ExternalTransfer;
 use App\Services\ExternalTransferService;
 use App\Support\Numbers;
+use App\Support\TransferReference;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Radio;
@@ -23,6 +25,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\HtmlString;
 
 class ExternalTransferForm
 {
@@ -140,9 +143,18 @@ class ExternalTransferForm
                 ]),
             TextInput::make('reference')
                 ->label('إشاري الحوالة')
-                ->required()
+                ->required(fn (Get $get, string $operation): bool => $operation === 'create' && ! self::outgoing($get))
+                ->visible(fn (Get $get, string $operation): bool => $operation !== 'create' || ! self::outgoing($get))
+                ->disabled(fn (string $operation): bool => $operation !== 'create')
+                ->dehydrated(fn (Get $get, string $operation): bool => $operation === 'create' && ! self::outgoing($get))
                 ->maxLength(255)
                 ->autofocus(),
+            Placeholder::make('outgoing_reference')
+                ->label('إشاري الحوالة')
+                ->visible(fn (Get $get, string $operation): bool => $operation === 'create' && self::outgoing($get))
+                ->content(fn (): HtmlString => new HtmlString(
+                    TransferReference::markup(TransferReference::peek('F', ExternalTransfer::class))
+                )),
             TextInput::make('sender_name')
                 ->label('الاسم')
                 ->required()

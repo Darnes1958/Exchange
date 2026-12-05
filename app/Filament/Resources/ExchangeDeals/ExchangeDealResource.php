@@ -30,6 +30,7 @@ use App\Services\ExchangeTradeService;
 use App\Support\CashierScreen;
 use App\Support\Numbers;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Radio;
@@ -75,7 +76,10 @@ class ExchangeDealResource extends Resource
     {
         $user = Auth::user();
 
-        return $user instanceof User && $user->role === UserRole::Cashier && ! OpeningPhase::active();
+        return $user instanceof User
+            && $user->role === UserRole::Cashier
+            && ! OpeningPhase::active()
+            && ! WorkDayGate::blocksOperations();
     }
 
     public static function canEdit(Model $record): bool
@@ -95,6 +99,7 @@ class ExchangeDealResource extends Resource
 
         return $user instanceof User
             && $user->role === UserRole::Cashier
+            && ! WorkDayGate::blocksOperations()
             && $deal->status !== DealStatus::Cancelled
             && $day instanceof WorkDay
             && (int) $day->id === (int) $deal->work_day_id

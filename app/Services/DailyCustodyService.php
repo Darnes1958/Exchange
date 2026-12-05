@@ -14,7 +14,9 @@ use App\Models\MainVault;
 use App\Models\MainVaultBalance;
 use App\Models\User;
 use App\Models\WorkDay;
+use App\Support\Numbers;
 use App\Support\OpeningPhase;
+use App\Support\WorkDayGate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -104,7 +106,7 @@ class DailyCustodyService
 
             if (! $workDay instanceof WorkDay) {
                 throw ValidationException::withMessages([
-                    'type' => 'لا يمكن تسليم العهد قبل افتتاح العمل اليومي.',
+                    'type' => 'لا يمكن تسليم العهد أو استلامها قبل افتتاح العمل اليومي.',
                 ]);
             }
 
@@ -116,6 +118,10 @@ class DailyCustodyService
                 throw ValidationException::withMessages([
                     'type' => 'حدد نوع الحركة.',
                 ]);
+            }
+
+            if ($type === CustodyMovement::Issue) {
+                WorkDayGate::assertToday();
             }
 
             $cashierVault = CashierVault::query()->lockForUpdate()->find($data['cashier_vault_id'] ?? null);
@@ -163,12 +169,14 @@ class DailyCustodyService
             ]);
 
             foreach ($prepared as $line) {
-                self::moveAmount($type, $cashierVault, $mainVault, $line['currency_id'], $line['amount']);
+                $settled = self::moveAmount($type, $cashierVault, $mainVault, $line['currency_id'], $line['amount']);
 
                 CustodyHandoverLine::query()->create([
                     'custody_handover_id' => $handover->id,
                     'currency_id' => $line['currency_id'],
                     'amount' => $line['amount'],
+                    'expected_amount' => $settled['expected'],
+                    'variance_amount' => $settled['variance'],
                 ]);
             }
 
@@ -221,7 +229,10 @@ class DailyCustodyService
         return array_values($prepared);
     }
 
-    private static function moveAmount(CustodyMovement $type, CashierVault $cashierVault, MainVault $mainVault, int $currencyId, string $amount): void
+    /**
+     * @return array{expected: ?string, variance: ?string}
+     */
+    private static function moveAmount(CustodyMovement $type, CashierVault $cashierVault, MainVault $mainVault, int $currencyId, string $amount): array
     {
         $currency = Currency::query()->find($currencyId);
         $code = $currency?->code ?? (string) $currencyId;
@@ -260,12 +271,24 @@ class DailyCustodyService
             $cashierBalance->current_balance = self::add(self::money($cashierBalance->current_balance), $amount);
             $cashierBalance->save();
 
-            return;
+            return ['expected' => null, 'variance' => null];
         }
 
         $available = self::money($cashierBalance?->current_balance ?? 0);
+        $variance = self::money((float) $amount - (float) $available);
 
-        if (! $cashierBalance instanceof CashierVaultBalance || self::exceeds($amount, $available)) {
+        if (self::exceeds($amount, $available)) {
+            if ($cashierBalance instanceof CashierVaultBalance && (float) $available > 0) {
+                $cashierBalance->current_balance = '0.000';
+                $cashierBalance->save();
+            }
+
+            self::addToMainVault($mainVault, $mainBalance, $currencyId, $amount);
+
+            return ['expected' => $available, 'variance' => $variance];
+        }
+
+        if (! $cashierBalance instanceof CashierVaultBalance) {
             throw ValidationException::withMessages([
                 'lines' => 'رصيد الصراف من '.$code.' هو '.$available.' ولا يكفي لإرجاع '.$amount.'.',
             ]);
@@ -273,7 +296,13 @@ class DailyCustodyService
 
         $cashierBalance->current_balance = self::subtract($available, $amount);
         $cashierBalance->save();
+        self::addToMainVault($mainVault, $mainBalance, $currencyId, $amount);
 
+        return ['expected' => $available, 'variance' => $variance];
+    }
+
+    private static function addToMainVault(MainVault $mainVault, ?MainVaultBalance $mainBalance, int $currencyId, string $amount): void
+    {
         if (! $mainBalance instanceof MainVaultBalance) {
             $mainBalance = new MainVaultBalance;
             $mainBalance->main_vault_id = $mainVault->id;
@@ -299,7 +328,18 @@ class DailyCustodyService
 
         $handover->load('lines.currency');
         $summary = $handover->lines
-            ->map(fn (CustodyHandoverLine $line): string => trim(($line->currency?->code ?? '').' '.$line->amount))
+            ->map(function (CustodyHandoverLine $line): string {
+                $text = trim(($line->currency?->code ?? '').' '.$line->amount);
+                $variance = $line->variance_amount;
+
+                if ($variance === null || abs((float) $variance) < 0.0005) {
+                    return $text;
+                }
+
+                $label = (float) $variance > 0 ? 'فائض' : 'عجز';
+
+                return $text.' '.$label.' '.Numbers::format(abs((float) $variance), 3);
+            })
             ->filter()
             ->implode('، ');
 
