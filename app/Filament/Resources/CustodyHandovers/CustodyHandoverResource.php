@@ -222,6 +222,83 @@ class CustodyHandoverResource extends Resource
         return round($normalize($amount) - $normalize($expected), 3);
     }
 
+    /**
+     * @return list<Select|TextInput>
+     */
+    private static function lineFields(bool $return): array
+    {
+        $fields = [
+            Select::make('currency_id')
+                ->label('العملة')
+                ->hiddenLabel()
+                ->allowHtml()
+                ->options(fn (): array => Currency::query()
+                    ->orderBy('id')
+                    ->get()
+                    ->mapWithKeys(fn (Currency $currency): array => [
+                        $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
+                    ])
+                    ->all())
+                ->searchable()
+                ->required()
+                ->live()
+                ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($return): void {
+                    if (! $return) {
+                        return;
+                    }
+
+                    $expected = '0.000';
+                    $vaultId = $get('../../cashier_vault_id');
+
+                    if (filled($vaultId) && filled($state)) {
+                        $balance = CashierVaultBalance::query()
+                            ->where('cashier_vault_id', $vaultId)
+                            ->where('currency_id', $state)
+                            ->value('current_balance');
+                        $expected = Numbers::format($balance ?? 0, 3);
+                    }
+
+                    $set('expected_amount', $expected);
+                    $set('variance_display', static::varianceLabel($expected, $get('amount')));
+                })
+                ->disableOptionsWhenSelectedInSiblingRepeaterItems(),
+        ];
+
+        if ($return) {
+            $fields[] = TextInput::make('expected_amount')
+                ->label('رصيد الخزينة')
+                ->hiddenLabel()
+                ->disabled()
+                ->dehydrated(false);
+        }
+
+        $fields[] = TextInput::make('amount')
+            ->label('المبلغ')
+            ->hiddenLabel()
+            ->numeric()
+            ->minValue(0.001)
+            ->required()
+            ->live(onBlur: true)
+            ->afterStateUpdated(function (Get $get, Set $set) use ($return): void {
+                if (! $return) {
+                    return;
+                }
+
+                $set('variance_display', static::varianceLabel($get('expected_amount'), $get('amount')));
+            })
+            ->extraInputAttributes(['data-number-decimals' => '3']);
+
+        if ($return) {
+            $fields[] = TextInput::make('variance_display')
+                ->label('الفرق')
+                ->hiddenLabel()
+                ->disabled()
+                ->dehydrated(false);
+        }
+
+        return $fields;
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
@@ -313,69 +390,7 @@ class CustodyHandoverResource extends Resource
 
                     return $columns;
                 })
-                ->components([
-                    Select::make('currency_id')
-                        ->label('العملة')
-                        ->hiddenLabel()
-                        ->allowHtml()
-                        ->options(fn (): array => Currency::query()
-                            ->orderBy('id')
-                            ->get()
-                            ->mapWithKeys(fn (Currency $currency): array => [
-                                $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
-                            ])
-                            ->all())
-                        ->searchable()
-                        ->required()
-                        ->live()
-                        ->afterStateUpdated(function (Get $get, Set $set, mixed $state, mixed $livewire): void {
-                            if (! static::isReturnScreen($livewire)) {
-                                return;
-                            }
-
-                            $expected = '0.000';
-                            $vaultId = $get('../../cashier_vault_id');
-
-                            if (filled($vaultId) && filled($state)) {
-                                $balance = CashierVaultBalance::query()
-                                    ->where('cashier_vault_id', $vaultId)
-                                    ->where('currency_id', $state)
-                                    ->value('current_balance');
-                                $expected = Numbers::format($balance ?? 0, 3);
-                            }
-
-                            $set('expected_amount', $expected);
-                            $set('variance_display', static::varianceLabel($expected, $get('amount')));
-                        })
-                        ->disableOptionsWhenSelectedInSiblingRepeaterItems(),
-                    TextInput::make('expected_amount')
-                        ->label('رصيد الخزينة')
-                        ->hiddenLabel()
-                        ->disabled()
-                        ->dehydrated(false)
-                        ->visible(fn (mixed $livewire): bool => static::isReturnScreen($livewire)),
-                    TextInput::make('amount')
-                        ->label('المبلغ')
-                        ->hiddenLabel()
-                        ->numeric()
-                        ->minValue(0.001)
-                        ->required()
-                        ->live(onBlur: true)
-                        ->afterStateUpdated(function (Get $get, Set $set, mixed $livewire): void {
-                            if (! static::isReturnScreen($livewire)) {
-                                return;
-                            }
-
-                            $set('variance_display', static::varianceLabel($get('expected_amount'), $get('amount')));
-                        })
-                        ->extraInputAttributes(['data-number-decimals' => '3']),
-                    TextInput::make('variance_display')
-                        ->label('الفرق')
-                        ->hiddenLabel()
-                        ->disabled()
-                        ->dehydrated(false)
-                        ->visible(fn (mixed $livewire): bool => static::isReturnScreen($livewire)),
-                ]),
+                ->components(fn (mixed $livewire): array => static::lineFields(static::isReturnScreen($livewire))),
             Repeater::make('stored_lines')
                 ->label('العملات')
                 ->relationship('lines')

@@ -341,6 +341,42 @@ class WorkDayGateTest extends TestCase
         $this->assertStringContainsString('فائض', (string) $extra->dailyMovement?->title);
     }
 
+    public function test_the_amount_column_is_the_field_that_accepts_the_handover_amount(): void
+    {
+        DailyCustodyService::open($this->manager);
+
+        $issue = Livewire::withQueryParams(['type' => 'issue'])
+            ->test(CreateCustodyHandover::class)
+            ->fillForm([
+                'cashier_vault_id' => $this->cashierVault->id,
+                'lines' => [
+                    ['currency_id' => $this->lyd->id, 'amount' => '5'],
+                ],
+            ]);
+
+        $issueHtml = $issue->html();
+        $this->assertStringNotContainsString('<td class="fi-hidden">', $issueHtml);
+        $this->assertStringContainsString('id="form.lines.0.amount"', $issueHtml);
+        $this->assertStringNotContainsString('id="form.lines.0.expected_amount"', $issueHtml);
+
+        $return = Livewire::withQueryParams(['type' => 'return'])
+            ->test(CreateCustodyHandover::class)
+            ->fillForm([
+                'cashier_vault_id' => $this->cashierVault->id,
+                'lines' => [
+                    ['currency_id' => $this->lyd->id, 'amount' => '5'],
+                ],
+            ]);
+
+        $returnHtml = $return->html();
+        $this->assertStringNotContainsString('<td class="fi-hidden">', $returnHtml);
+        $this->assertStringContainsString('id="form.lines.0.amount"', $returnHtml);
+        $this->assertStringContainsString('id="form.lines.0.expected_amount"', $returnHtml);
+        $this->assertStringContainsString('id="form.lines.0.variance_display"', $returnHtml);
+        $this->assertStringContainsString('رصيد الخزينة', $returnHtml);
+        $this->assertStringContainsString('الفرق', $returnHtml);
+    }
+
     private function handOver(string $type, float $amount): CustodyHandover
     {
         return DailyCustodyService::handOver(
