@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\BranchMode;
 use App\Enums\UserRole;
 use App\Enums\VoucherType;
+use App\Filament\Resources\CustodyHandovers\CustodyHandoverResource;
 use App\Filament\Resources\CustodyHandovers\Pages\CreateCustodyHandover;
 use App\Filament\Resources\CustodyHandovers\Pages\ListCustodyHandovers;
 use App\Filament\Resources\ExchangeDeals\ExchangeDealResource;
@@ -144,6 +145,7 @@ class WorkDayGateTest extends TestCase
             $table->unsignedBigInteger('user_id')->nullable();
             $table->string('user_name')->nullable();
             $table->text('notes')->nullable();
+            $table->unsignedBigInteger('source_handover_id')->nullable();
             $table->timestamps();
         });
         Schema::create('custody_handover_lines', function (Blueprint $table): void {
@@ -341,6 +343,38 @@ class WorkDayGateTest extends TestCase
         $this->assertStringContainsString('فائض', (string) $extra->dailyMovement?->title);
     }
 
+    public function test_a_zero_custody_amount_is_stored_and_a_negative_one_is_rejected(): void
+    {
+        DailyCustodyService::open($this->manager);
+        $this->handOver('issue', 40);
+
+        $zero = $this->handOver('return', 0);
+        $line = $zero->lines()->first();
+        $this->assertEqualsWithDelta(0, (float) $line?->amount, 0.001);
+        $this->assertEqualsWithDelta(40, (float) $line?->expected_amount, 0.001);
+        $this->assertEqualsWithDelta(-40, (float) $line?->variance_amount, 0.001);
+        $this->assertEqualsWithDelta(40, (float) CashierVaultBalance::query()->where('cashier_vault_id', $this->cashierVault->id)->value('current_balance'), 0.001);
+        $this->assertEqualsWithDelta(60, (float) MainVaultBalance::query()->value('current_balance'), 0.001);
+
+        Livewire::withQueryParams(['type' => 'return'])
+            ->test(CreateCustodyHandover::class)
+            ->fillForm([
+                'cashier_vault_id' => $this->cashierVault->id,
+                'lines' => [
+                    ['currency_id' => $this->lyd->id, 'amount' => 0],
+                ],
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        try {
+            $this->handOver('issue', -1);
+            $this->fail('المبلغ السالب يجب أن يُرفض.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('سالباً', (string) collect($exception->errors())->flatten()->first());
+        }
+    }
+
     public function test_the_amount_column_is_the_field_that_accepts_the_handover_amount(): void
     {
         DailyCustodyService::open($this->manager);
@@ -375,6 +409,134 @@ class WorkDayGateTest extends TestCase
         $this->assertStringContainsString('id="form.lines.0.variance_display"', $returnHtml);
         $this->assertStringContainsString('رصيد الخزينة', $returnHtml);
         $this->assertStringContainsString('الفرق', $returnHtml);
+        $this->assertStringContainsString('قائمة', $returnHtml);
+    }
+
+    public function test_the_custody_list_marks_returned_handovers_and_leaves_open_issues(): void
+    {
+        DailyCustodyService::open($this->manager);
+        $issue = $this->handOver('issue', 40);
+
+        Livewire::test(ListCustodyHandovers::class)
+            ->assertSee('قائمة')
+            ->assertDontSee('مستلمة')
+            ->assertTableActionVisible('receiveCustody', $issue)
+            ->assertSee('cashier='.$this->cashierVault->id)
+            ->assertSee('handover='.$issue->id);
+
+        $page = Livewire::withQueryParams([
+            'type' => 'return',
+            'cashier' => $this->cashierVault->id,
+            'handover' => $issue->id,
+        ])->test(CreateCustodyHandover::class);
+
+        $page->assertSee('عهدة الصراف — الصراف')->assertSee('قائمة');
+        $line = array_values($page->get('data')['lines'])[0];
+        $this->assertSame((string) $this->lyd->id, (string) $line['currency_id']);
+        $this->assertSame('40.000', $line['amount']);
+        $this->assertFalse($line['received']);
+
+        $return = $this->handOver('return', 40);
+
+        Livewire::test(ListCustodyHandovers::class)
+            ->assertSee('مستلمة')
+            ->assertSee('قائمة')
+            ->assertTableActionVisible('receiveCustody', $issue)
+            ->assertTableActionHidden('receiveCustody', $return);
+
+        DailyCustodyService::handOver(
+            [
+                'type' => 'return',
+                'cashier_vault_id' => $this->cashierVault->id,
+                'source_handover_id' => $issue->id,
+            ],
+            [
+                ['currency_id' => $this->lyd->id, 'amount' => 0],
+            ],
+            $this->manager,
+        );
+
+        $issue->refresh();
+        $this->assertTrue($issue->wasReceived());
+
+        Livewire::test(ListCustodyHandovers::class)
+            ->assertSee('مستلمة')
+            ->assertDontSee('قائمة')
+            ->assertTableActionHidden('receiveCustody', $issue);
+
+        Livewire::withQueryParams([
+            'type' => 'return',
+            'cashier' => $this->cashierVault->id,
+        ])
+            ->test(CreateCustodyHandover::class)
+            ->assertSchemaStateSet([
+                'cashier_vault_id' => $this->cashierVault->id,
+            ])
+            ->assertSee('عهدة الصراف')
+            ->assertSee('مستلمة');
+    }
+
+    public function test_the_return_screen_marks_received_currencies_and_keeps_open_ones_editable(): void
+    {
+        DailyCustodyService::open($this->manager);
+        $usd = Currency::withoutEvents(fn (): Currency => Currency::query()->create([
+            'code' => 'USD',
+            'name' => 'دولار',
+            'is_active' => true,
+        ]));
+        $main = MainVault::query()->first();
+        $usdBalance = MainVaultBalance::query()->create([
+            'main_vault_id' => $main->id,
+            'currency_id' => $usd->id,
+            'opening_balance' => 20,
+        ]);
+        $usdBalance->setCurrentBalance(20);
+        $usdBalance->save();
+
+        DailyCustodyService::handOver(
+            ['type' => 'issue', 'cashier_vault_id' => $this->cashierVault->id],
+            [
+                ['currency_id' => $this->lyd->id, 'amount' => 40],
+                ['currency_id' => $usd->id, 'amount' => 10],
+            ],
+            $this->manager,
+        );
+        DailyCustodyService::handOver(
+            ['type' => 'return', 'cashier_vault_id' => $this->cashierVault->id],
+            [
+                ['currency_id' => $this->lyd->id, 'amount' => 40],
+            ],
+            $this->manager,
+        );
+
+        $lines = array_values(CustodyHandoverResource::cashierVaultLines($this->cashierVault->id));
+        $open = collect($lines)->first(fn (array $line): bool => (int) $line['currency_id'] === $usd->id);
+        $received = collect($lines)->first(fn (array $line): bool => (int) $line['currency_id'] === $this->lyd->id);
+
+        $this->assertFalse($open['received']);
+        $this->assertSame('10.000', $open['amount']);
+        $this->assertTrue($received['received']);
+        $this->assertSame('40.000', $received['amount']);
+
+        $notice = CustodyHandoverResource::varianceNoticeHtml([
+            $received,
+            $open,
+        ]);
+        $this->assertStringContainsString('background:#fef2f2', $notice->toHtml());
+        $this->assertStringContainsString('فائض', $notice->toHtml());
+
+        $html = Livewire::withQueryParams(['type' => 'return'])
+            ->test(CreateCustodyHandover::class)
+            ->fillForm([
+                'cashier_vault_id' => $this->cashierVault->id,
+                'lines' => $lines,
+            ])
+            ->html();
+
+        $this->assertStringContainsString('✓ مستلمة', $html);
+        $this->assertStringContainsString('قائمة', $html);
+        $this->assertDoesNotMatchRegularExpression('/<input(?=[^>]*id="form\.lines\.1\.amount")(?=[^>]*disabled)[^>]*>/', $html);
+        $this->assertDoesNotMatchRegularExpression('/<input(?=[^>]*id="form\.lines\.0\.amount")(?=[^>]*disabled)[^>]*>/', $html);
     }
 
     private function handOver(string $type, float $amount): CustodyHandover

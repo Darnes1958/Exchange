@@ -19,6 +19,7 @@ class CustodyHandover extends CompanyModel
         'user_id',
         'user_name',
         'notes',
+        'source_handover_id',
     ];
 
     protected function casts(): array
@@ -46,5 +47,27 @@ class CustodyHandover extends CompanyModel
     public function lines(): HasMany
     {
         return $this->hasMany(CustodyHandoverLine::class);
+    }
+
+    public function settlingReturns(): HasMany
+    {
+        return $this->hasMany(self::class, 'source_handover_id');
+    }
+
+    public function wasReceived(): bool
+    {
+        $type = $this->type instanceof CustodyMovement
+            ? $this->type
+            : CustodyMovement::tryFrom((string) $this->type);
+
+        if ($type === CustodyMovement::Return) {
+            return true;
+        }
+
+        if ($this->relationLoaded('settlingReturns')) {
+            return $this->settlingReturns->isNotEmpty();
+        }
+
+        return $this->settlingReturns()->exists();
     }
 }

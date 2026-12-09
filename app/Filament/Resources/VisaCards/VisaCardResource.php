@@ -49,9 +49,9 @@ class VisaCardResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-credit-card';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'البطاقات';
+    protected static string|\UnitEnum|null $navigationGroup = 'التقارير';
 
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 4;
 
     protected static ?int $cashierNavigationSort = 4;
 

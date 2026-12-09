@@ -14,6 +14,7 @@ use App\Models\BankTransfer;
 use App\Models\Currency;
 use App\Models\User;
 use App\Services\BankAccountStatement;
+use App\Services\BankAccountStatementPdf;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
@@ -157,6 +158,14 @@ class BankAccountStatementTest extends TestCase
             ->assertSee('إيداع')
             ->assertSee('تحويل مصرفي')
             ->assertSee('1,150.000')
-            ->assertSee('رصيد منقول');
+            ->assertSee('رصيد منقول')
+            ->assertSee('تصدير PDF');
+
+        $pdf = BankAccountStatementPdf::binary($account->id, $lyd->id);
+        $this->assertStringStartsWith('%PDF', $pdf);
+        $this->assertGreaterThan(2000, strlen($pdf));
+
+        $filteredPdf = BankAccountStatementPdf::binary($account->id, $lyd->id, '2026-12-05', '2026-12-05');
+        $this->assertStringStartsWith('%PDF', $filteredPdf);
     }
 }

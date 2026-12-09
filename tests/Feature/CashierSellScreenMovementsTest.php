@@ -92,6 +92,7 @@ class CashierSellScreenMovementsTest extends TestCase
             $table->unsignedBigInteger('main_vault_id')->nullable();
             $table->unsignedBigInteger('user_id')->nullable();
             $table->string('user_name')->nullable();
+            $table->unsignedBigInteger('source_handover_id')->nullable();
             $table->timestamps();
         });
         Schema::create('custody_handover_lines', function (Blueprint $table): void {

@@ -14,6 +14,7 @@ use App\Models\Currency;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\CustomerMovementReport;
+use App\Services\CustomerMovementReportPdf;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -233,7 +234,15 @@ class CustomerMovementReportTest extends TestCase
             ->assertSee('بيع')
             ->assertSee('قبض')
             ->assertSee('-20.000')
-            ->assertSee('20.000');
+            ->assertSee('20.000')
+            ->assertSee('تصدير PDF');
+
+        $pdf = CustomerMovementReportPdf::binary($customer->id);
+        $this->assertStringStartsWith('%PDF', $pdf);
+        $this->assertGreaterThan(2000, strlen($pdf));
+
+        $filteredPdf = CustomerMovementReportPdf::binary($customer->id, '2026-12-03', '2026-12-03');
+        $this->assertStringStartsWith('%PDF', $filteredPdf);
 
         $this->actingAs($cashier);
         $this->assertTrue(CustomerMovementReportPage::canAccess());

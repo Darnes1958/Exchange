@@ -4,6 +4,8 @@ namespace App\Filament\Resources\CustodyHandovers\Pages;
 
 use App\Enums\CustodyMovement;
 use App\Filament\Resources\CustodyHandovers\CustodyHandoverResource;
+use App\Models\CashierVault;
+use App\Models\CustodyHandover;
 use App\Models\User;
 use App\Services\DailyCustodyService;
 use App\Support\WorkDayGate;
@@ -25,6 +27,12 @@ class CreateCustodyHandover extends CreateRecord
     #[Locked]
     public string $movement = '';
 
+    #[Locked]
+    public ?int $cashierVaultId = null;
+
+    #[Locked]
+    public ?int $handoverId = null;
+
     public function mount(): void
     {
         $this->authorizeAccess();
@@ -45,12 +53,43 @@ class CreateCustodyHandover extends CreateRecord
         }
 
         $this->movement = $movement->value;
-        $this->fillForm();
+        $this->cashierVaultId = null;
+        $this->handoverId = null;
+
+        $cashierVaultId = (int) request()->query('cashier');
+        $vault = $movement === CustodyMovement::Return && $cashierVaultId > 0
+            ? CashierVault::query()->with('user')->whereKey($cashierVaultId)->where('is_active', true)->first()
+            : null;
+
+        if ($vault instanceof CashierVault) {
+            $this->cashierVaultId = $vault->id;
+            $handoverId = (int) request()->query('handover');
+            $handover = $handoverId > 0 ? CustodyHandover::query()->find($handoverId) : null;
+            $this->handoverId = $handover instanceof CustodyHandover && (int) $handover->cashier_vault_id === $vault->id
+                ? $handover->id
+                : null;
+            $this->form->fill([
+                'cashier_vault_id' => $vault->id,
+                'lines' => CustodyHandoverResource::cashierVaultLines($vault->id, $this->handoverId),
+            ]);
+        } else {
+            $this->fillForm();
+        }
         $this->previousUrl = url()->previous();
     }
 
     public function getTitle(): string|Htmlable
     {
+        $vault = $this->cashierVaultId
+            ? CashierVault::query()->with('user')->find($this->cashierVaultId)
+            : null;
+
+        if ($this->movement === CustodyMovement::Return->value && $vault instanceof CashierVault) {
+            $name = $vault->name.($vault->user ? ' — '.$vault->user->name : '');
+
+            return $this->movementLabel().' — '.$name;
+        }
+
         return $this->movementLabel();
     }
 
@@ -71,6 +110,9 @@ class CreateCustodyHandover extends CreateRecord
     protected function mutateFormDataBeforeCreate(array $data): array
     {
         $data['type'] = $this->movement;
+        $data['source_handover_id'] = $this->movement === CustodyMovement::Return->value
+            ? $this->handoverId
+            : null;
 
         return $data;
     }

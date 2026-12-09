@@ -6,12 +6,16 @@ use App\Filament\Concerns\ExceptCashiers;
 use App\Models\BankAccount;
 use App\Models\Currency;
 use App\Services\BankAccountStatement as BankAccountStatementData;
+use App\Services\BankAccountStatementPdf;
+use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Form;
 use Filament\Schemas\Schema;
+use InvalidArgumentException;
 
 class BankAccountStatement extends Page
 {
@@ -23,9 +27,9 @@ class BankAccountStatement extends Page
 
     protected static ?string $slug = 'bank-account-statement';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'المصارف';
+    protected static string|\UnitEnum|null $navigationGroup = 'التقارير';
 
-    protected static ?int $navigationSort = 8;
+    protected static ?int $navigationSort = 3;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-document-text';
 
@@ -44,6 +48,43 @@ class BankAccountStatement extends Page
             'from' => null,
             'to' => null,
         ]);
+    }
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('exportPdf')
+                ->label('تصدير PDF')
+                ->icon('heroicon-o-arrow-down-tray')
+                ->disabled(fn (): bool => blank($this->data['bank_account_id'] ?? null) || blank($this->data['currency_id'] ?? null))
+                ->action(function () {
+                    try {
+                        $binary = BankAccountStatementPdf::binary(
+                            isset($this->data['bank_account_id']) ? (int) $this->data['bank_account_id'] : null,
+                            isset($this->data['currency_id']) ? (int) $this->data['currency_id'] : null,
+                            $this->data['from'] ?? null,
+                            $this->data['to'] ?? null,
+                        );
+                    } catch (InvalidArgumentException $exception) {
+                        Notification::make()
+                            ->title($exception->getMessage())
+                            ->danger()
+                            ->send();
+
+                        return;
+                    }
+
+                    $report = $this->report();
+                    $name = preg_replace('/[\\\\\/:*?"<>|]+/u', '-', (string) ($report['account'] ?? 'حساب')) ?: 'حساب';
+                    $currency = preg_replace('/[\\\\\/:*?"<>|]+/u', '-', (string) ($report['currency'] ?? 'عملة')) ?: 'عملة';
+
+                    return response()->streamDownload(function () use ($binary): void {
+                        echo $binary;
+                    }, 'كشف-حساب-'.$name.'-'.$currency.'.pdf', [
+                        'Content-Type' => 'application/pdf',
+                    ]);
+                }),
+        ];
     }
 
     public function defaultForm(Schema $schema): Schema

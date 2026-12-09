@@ -10,6 +10,10 @@
 @endphp
 
 <div class="balance-report" style="overflow:auto;">
+    <label style="display:inline-flex;align-items:center;gap:.5rem;margin-bottom:1rem;font-weight:600;cursor:pointer;">
+        <input type="checkbox" wire:model.live="includeZeroBalances">
+        إظهار الأرصدة الصفرية
+    </label>
     <table style="width:100%;border-collapse:collapse;min-width:52rem;">
         <thead>
             <tr>

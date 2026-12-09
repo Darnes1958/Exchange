@@ -166,6 +166,7 @@ class DailyCustodyService
                 'user_id' => $user?->id,
                 'user_name' => $user?->name,
                 'notes' => $data['notes'] ?? null,
+                'source_handover_id' => self::sourceIssueId($data, $type, $cashierVault),
             ]);
 
             foreach ($prepared as $line) {
@@ -187,6 +188,33 @@ class DailyCustodyService
     }
 
     /**
+     * @param  array<string, mixed>  $data
+     */
+    private static function sourceIssueId(array $data, CustodyMovement $type, CashierVault $cashierVault): ?int
+    {
+        if ($type !== CustodyMovement::Return) {
+            return null;
+        }
+
+        $sourceId = (int) ($data['source_handover_id'] ?? 0);
+
+        if ($sourceId <= 0) {
+            return null;
+        }
+
+        $source = CustodyHandover::query()->find($sourceId);
+        $sourceType = $source?->type instanceof CustodyMovement
+            ? $source->type
+            : CustodyMovement::tryFrom((string) ($source?->type ?? ''));
+
+        if (! $source instanceof CustodyHandover || $sourceType !== CustodyMovement::Issue || (int) $source->cashier_vault_id !== (int) $cashierVault->id) {
+            return null;
+        }
+
+        return $source->id;
+    }
+
+    /**
      * @param  array<int|string, mixed>  $lines
      * @return list<array{currency_id: int, amount: string}>
      */
@@ -202,8 +230,14 @@ class DailyCustodyService
             $currencyId = (int) ($line['currency_id'] ?? 0);
             $amount = self::money($line['amount'] ?? 0);
 
-            if ($currencyId === 0 || (float) $amount <= 0) {
+            if ($currencyId === 0) {
                 continue;
+            }
+
+            if ((float) $amount < 0) {
+                throw ValidationException::withMessages([
+                    'lines' => 'المبلغ لا يمكن أن يكون سالباً.',
+                ]);
             }
 
             if (isset($prepared[$currencyId])) {
@@ -222,7 +256,7 @@ class DailyCustodyService
 
         if ($prepared === []) {
             throw ValidationException::withMessages([
-                'lines' => 'أضف عملة واحدة على الأقل بمبلغ أكبر من صفر.',
+                'lines' => 'أضف عملة واحدة على الأقل.',
             ]);
         }
 
@@ -250,6 +284,10 @@ class DailyCustodyService
             ->first();
 
         if ($type === CustodyMovement::Issue) {
+            if ((float) $amount === 0.0) {
+                return ['expected' => null, 'variance' => null];
+            }
+
             $available = self::money($mainBalance?->current_balance ?? 0);
 
             if (! $mainBalance instanceof MainVaultBalance || self::exceeds($amount, $available)) {
@@ -276,6 +314,10 @@ class DailyCustodyService
 
         $available = self::money($cashierBalance?->current_balance ?? 0);
         $variance = self::money((float) $amount - (float) $available);
+
+        if ((float) $amount === 0.0) {
+            return ['expected' => $available, 'variance' => $variance];
+        }
 
         if (self::exceeds($amount, $available)) {
             if ($cashierBalance instanceof CashierVaultBalance && (float) $available > 0) {

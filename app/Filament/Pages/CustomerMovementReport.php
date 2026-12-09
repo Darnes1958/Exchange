@@ -4,12 +4,16 @@ namespace App\Filament\Pages;
 
 use App\Models\Customer;
 use App\Services\CustomerMovementReport as CustomerMovementReportData;
+use App\Services\CustomerMovementReportPdf;
+use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Form;
 use Filament\Schemas\Schema;
+use InvalidArgumentException;
 
 class CustomerMovementReport extends Page
 {
@@ -37,6 +41,40 @@ class CustomerMovementReport extends Page
             'from' => null,
             'to' => null,
         ]);
+    }
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('exportPdf')
+                ->label('تصدير PDF')
+                ->icon('heroicon-o-arrow-down-tray')
+                ->disabled(fn (): bool => blank($this->data['customer_id'] ?? null))
+                ->action(function () {
+                    try {
+                        $binary = CustomerMovementReportPdf::binary(
+                            isset($this->data['customer_id']) ? (int) $this->data['customer_id'] : null,
+                            $this->data['from'] ?? null,
+                            $this->data['to'] ?? null,
+                        );
+                    } catch (InvalidArgumentException $exception) {
+                        Notification::make()
+                            ->title($exception->getMessage())
+                            ->danger()
+                            ->send();
+
+                        return;
+                    }
+
+                    $name = preg_replace('/[\\\\\/:*?"<>|]+/u', '-', (string) ($this->report()['customer']['name'] ?? 'زبون')) ?: 'زبون';
+
+                    return response()->streamDownload(function () use ($binary): void {
+                        echo $binary;
+                    }, 'حركة-زبون-'.$name.'.pdf', [
+                        'Content-Type' => 'application/pdf',
+                    ]);
+                }),
+        ];
     }
 
     public function defaultForm(Schema $schema): Schema

@@ -17,7 +17,7 @@ class BalanceReport
     /**
      * @return list<array{title: string, note: string|null, rows: list<array{name: string, currency: string, currency_id: int, opening: float, current: float}>}>
      */
-    public static function sections(): array
+    public static function sections(bool $includeZeroBalances = false): array
     {
         $costs = self::vaultCosts();
         $sections = [
@@ -29,7 +29,23 @@ class BalanceReport
             self::externalOffices($costs),
         ];
 
-        return array_values(array_filter($sections));
+        $sections = array_values(array_filter($sections));
+
+        if ($includeZeroBalances) {
+            return $sections;
+        }
+
+        return array_map(
+            fn (array $section): array => self::section(
+                $section['title'],
+                array_values(array_filter(
+                    $section['rows'],
+                    fn (array $row): bool => abs((float) $row['current']) >= 0.0005,
+                )),
+                $section['note'],
+            ),
+            $sections,
+        );
     }
 
     /**

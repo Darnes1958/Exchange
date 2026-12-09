@@ -12,12 +12,15 @@ use App\Models\CashierVault;
 use App\Models\CashierVaultBalance;
 use App\Models\Currency;
 use App\Models\CustodyHandover;
+use App\Models\CustodyHandoverLine;
 use App\Models\MainVault;
 use App\Models\WorkDay;
 use App\Support\Numbers;
 use App\Support\OpeningPhase;
 use App\Support\WorkDayGate;
+use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
@@ -47,13 +50,13 @@ class CustodyHandoverResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-arrows-right-left';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'الخزائن';
+    protected static string|\UnitEnum|null $navigationGroup = null;
 
-    protected static ?int $navigationSort = 5;
+    protected static ?int $navigationSort = 2;
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with(['dailyMovement', 'lines.currency']);
+        return parent::getEloquentQuery()->with(['dailyMovement', 'lines.currency', 'settlingReturns']);
     }
 
     public static function canCreate(): bool
@@ -72,15 +75,32 @@ class CustodyHandoverResource extends Resource
     }
 
     /**
-     * @return array<string, array{currency_id: int, amount: string, expected_amount: string, variance_display: string}>
+     * @return array<int, string>
      */
-    public static function cashierVaultLines(mixed $cashierVaultId): array
+    public static function cashierOptions(): array
+    {
+        return CashierVault::query()
+            ->where('is_active', true)
+            ->with('user')
+            ->orderBy('name')
+            ->get()
+            ->mapWithKeys(fn (CashierVault $vault): array => [
+                $vault->id => $vault->name.($vault->user ? ' — '.$vault->user->name : ''),
+            ])
+            ->all();
+    }
+
+    /**
+     * @return array<string, array{currency_id: int, amount: string, expected_amount: string, variance_display: string, received: bool}>
+     */
+    public static function cashierVaultLines(mixed $cashierVaultId, mixed $handoverId = null): array
     {
         if (blank($cashierVaultId)) {
             return [];
         }
 
         $lines = [];
+        $openCurrencyIds = [];
 
         $balances = CashierVaultBalance::query()
             ->where('cashier_vault_id', $cashierVaultId)
@@ -90,11 +110,105 @@ class CustodyHandoverResource extends Resource
 
         foreach ($balances as $balance) {
             $amount = Numbers::format($balance->current_balance, 3);
+            $openCurrencyIds[] = (int) $balance->currency_id;
             $lines[(string) Str::uuid()] = [
                 'currency_id' => (int) $balance->currency_id,
                 'amount' => $amount,
                 'expected_amount' => $amount,
                 'variance_display' => 'مطابق',
+                'received' => false,
+            ];
+        }
+
+        $day = WorkDay::current();
+
+        if (! $day instanceof WorkDay) {
+            return $lines;
+        }
+
+        $returned = CustodyHandoverLine::query()
+            ->whereHas('handover', function (Builder $query) use ($cashierVaultId, $day): void {
+                $query->where('type', CustodyMovement::Return->value)
+                    ->where('cashier_vault_id', $cashierVaultId)
+                    ->where('work_day_id', $day->id);
+            })
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy(fn (CustodyHandoverLine $line): int => (int) $line->currency_id);
+
+        foreach ($returned as $currencyId => $group) {
+            if (in_array((int) $currencyId, $openCurrencyIds, true)) {
+                continue;
+            }
+
+            $total = $group->sum(fn (CustodyHandoverLine $line): float => (float) $line->amount);
+            $amount = Numbers::format($total, 3);
+            $lines[(string) Str::uuid()] = [
+                'currency_id' => (int) $currencyId,
+                'amount' => $amount,
+                'expected_amount' => '0.000',
+                'variance_display' => static::varianceLabel('0.000', $amount),
+                'received' => true,
+            ];
+        }
+
+        return static::withSelectedHandoverCurrencies($lines, $cashierVaultId, $handoverId);
+    }
+
+    /**
+     * @param  array<string, array{currency_id: int, amount: string, expected_amount: string, variance_display: string, received: bool}>  $lines
+     * @return array<string, array{currency_id: int, amount: string, expected_amount: string, variance_display: string, received: bool}>
+     */
+    private static function withSelectedHandoverCurrencies(array $lines, mixed $cashierVaultId, mixed $handoverId): array
+    {
+        if (blank($handoverId)) {
+            return $lines;
+        }
+
+        $handover = CustodyHandover::query()->with('lines')->find($handoverId);
+
+        if (! $handover instanceof CustodyHandover || $handover->wasReceived() || (int) $handover->cashier_vault_id !== (int) $cashierVaultId) {
+            return $lines;
+        }
+
+        $present = [];
+
+        foreach ($lines as $line) {
+            $present[] = (int) $line['currency_id'];
+        }
+
+        foreach ($handover->lines as $line) {
+            $currencyId = (int) $line->currency_id;
+
+            if (in_array($currencyId, $present, true)) {
+                continue;
+            }
+
+            $balance = CashierVaultBalance::query()
+                ->where('cashier_vault_id', $cashierVaultId)
+                ->where('currency_id', $currencyId)
+                ->value('current_balance');
+
+            if ((float) $balance > 0) {
+                $amount = Numbers::format($balance, 3);
+                $lines[(string) Str::uuid()] = [
+                    'currency_id' => $currencyId,
+                    'amount' => $amount,
+                    'expected_amount' => $amount,
+                    'variance_display' => 'مطابق',
+                    'received' => false,
+                ];
+
+                continue;
+            }
+
+            $amount = Numbers::format($line->amount, 3);
+            $lines[(string) Str::uuid()] = [
+                'currency_id' => $currencyId,
+                'amount' => $amount,
+                'expected_amount' => '0.000',
+                'variance_display' => static::varianceLabel('0.000', $amount),
+                'received' => true,
             ];
         }
 
@@ -222,47 +336,56 @@ class CustodyHandoverResource extends Resource
         return round($normalize($amount) - $normalize($expected), 3);
     }
 
+    private static function lineIsReceived(mixed $value): bool
+    {
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+    }
+
     /**
-     * @return list<Select|TextInput>
+     * @return list<Hidden|Placeholder|Select|TextInput>
      */
     private static function lineFields(bool $return): array
     {
-        $fields = [
-            Select::make('currency_id')
-                ->label('العملة')
-                ->hiddenLabel()
-                ->allowHtml()
-                ->options(fn (): array => Currency::query()
-                    ->orderBy('id')
-                    ->get()
-                    ->mapWithKeys(fn (Currency $currency): array => [
-                        $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
-                    ])
-                    ->all())
-                ->searchable()
-                ->required()
-                ->live()
-                ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($return): void {
-                    if (! $return) {
-                        return;
-                    }
+        $fields = [];
 
-                    $expected = '0.000';
-                    $vaultId = $get('../../cashier_vault_id');
+        if ($return) {
+            $fields[] = Hidden::make('received')->default(false)->dehydrated(false);
+        }
 
-                    if (filled($vaultId) && filled($state)) {
-                        $balance = CashierVaultBalance::query()
-                            ->where('cashier_vault_id', $vaultId)
-                            ->where('currency_id', $state)
-                            ->value('current_balance');
-                        $expected = Numbers::format($balance ?? 0, 3);
-                    }
+        $fields[] = Select::make('currency_id')
+            ->label('العملة')
+            ->hiddenLabel()
+            ->allowHtml()
+            ->options(fn (): array => Currency::query()
+                ->orderBy('id')
+                ->get()
+                ->mapWithKeys(fn (Currency $currency): array => [
+                    $currency->id => $currency->decoratedLabel($currency->code.' — '.$currency->name),
+                ])
+                ->all())
+            ->searchable()
+            ->required()
+            ->live()
+            ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($return): void {
+                if (! $return) {
+                    return;
+                }
 
-                    $set('expected_amount', $expected);
-                    $set('variance_display', static::varianceLabel($expected, $get('amount')));
-                })
-                ->disableOptionsWhenSelectedInSiblingRepeaterItems(),
-        ];
+                $expected = '0.000';
+                $vaultId = $get('../../cashier_vault_id');
+
+                if (filled($vaultId) && filled($state)) {
+                    $balance = CashierVaultBalance::query()
+                        ->where('cashier_vault_id', $vaultId)
+                        ->where('currency_id', $state)
+                        ->value('current_balance');
+                    $expected = Numbers::format($balance ?? 0, 3);
+                }
+
+                $set('expected_amount', $expected);
+                $set('variance_display', static::varianceLabel($expected, $get('amount')));
+            })
+            ->disableOptionsWhenSelectedInSiblingRepeaterItems();
 
         if ($return) {
             $fields[] = TextInput::make('expected_amount')
@@ -276,7 +399,10 @@ class CustodyHandoverResource extends Resource
             ->label('المبلغ')
             ->hiddenLabel()
             ->numeric()
-            ->minValue(0.001)
+            ->minValue(0)
+            ->validationMessages([
+                'min' => 'المبلغ لا يمكن أن يكون سالباً.',
+            ])
             ->required()
             ->live(onBlur: true)
             ->afterStateUpdated(function (Get $get, Set $set) use ($return): void {
@@ -294,6 +420,12 @@ class CustodyHandoverResource extends Resource
                 ->hiddenLabel()
                 ->disabled()
                 ->dehydrated(false);
+            $fields[] = Placeholder::make('receipt_mark')
+                ->label('الحالة')
+                ->hiddenLabel()
+                ->content(fn (Get $get): HtmlString => static::lineIsReceived($get('received'))
+                    ? new HtmlString('<span style="color:#15803d;font-weight:700">✓ مستلمة</span>')
+                    : new HtmlString('<span style="color:#b45309;font-weight:700">قائمة</span>'));
         }
 
         return $fields;
@@ -331,24 +463,25 @@ class CustodyHandoverResource extends Resource
                 ->visible(fn (string $operation): bool => $operation !== 'create'),
             Select::make('cashier_vault_id')
                 ->label('الصراف')
-                ->options(fn (): array => CashierVault::query()
-                    ->where('is_active', true)
-                    ->with('user')
-                    ->orderBy('name')
-                    ->get()
-                    ->mapWithKeys(fn (CashierVault $vault): array => [
-                        $vault->id => $vault->name.($vault->user ? ' — '.$vault->user->name : ''),
-                    ])
-                    ->all())
+                ->options(static::cashierOptions())
                 ->searchable()
                 ->required()
+                ->default(fn (mixed $livewire): ?int => $livewire instanceof CreateCustodyHandover ? $livewire->cashierVaultId : null)
+                ->dehydrated()
                 ->live()
                 ->afterStateUpdated(function (Set $set, mixed $state, mixed $livewire): void {
                     if (! $livewire instanceof CreateCustodyHandover || $livewire->movement !== CustodyMovement::Return->value) {
                         return;
                     }
 
-                    $set('lines', static::cashierVaultLines($state));
+                    if (blank($state) && filled($livewire->cashierVaultId)) {
+                        $set('cashier_vault_id', $livewire->cashierVaultId);
+                        $set('lines', static::cashierVaultLines($livewire->cashierVaultId, $livewire->handoverId));
+
+                        return;
+                    }
+
+                    $set('lines', static::cashierVaultLines($state, $livewire->handoverId));
                 }),
             Select::make('main_vault_id')
                 ->label('الخزينة الرئيسية')
@@ -365,6 +498,13 @@ class CustodyHandoverResource extends Resource
                 ->content(fn (Get $get): HtmlString => static::varianceNoticeHtml($get('lines'))),
             Repeater::make('lines')
                 ->label('العملات')
+                ->default(function (mixed $livewire): array {
+                    if (! $livewire instanceof CreateCustodyHandover || $livewire->movement !== CustodyMovement::Return->value || blank($livewire->cashierVaultId)) {
+                        return [];
+                    }
+
+                    return static::cashierVaultLines($livewire->cashierVaultId, $livewire->handoverId);
+                })
                 ->helperText(fn (mixed $livewire): ?string => static::isReturnScreen($livewire)
                     ? null
                     : 'كل مبلغ يُضاف إلى رصيد الصراف ويُخصم من الخزينة الرئيسية.')
@@ -386,6 +526,7 @@ class CustodyHandoverResource extends Resource
 
                     if (static::isReturnScreen($livewire)) {
                         $columns[] = TableColumn::make('الفرق');
+                        $columns[] = TableColumn::make('الحالة');
                     }
 
                     return $columns;
@@ -434,6 +575,18 @@ class CustodyHandoverResource extends Resource
         ]);
     }
 
+    public static function settlementColumn(): TextColumn
+    {
+        return TextColumn::make('settlement')
+            ->label('الحالة')
+            ->badge()
+            ->state(fn (CustodyHandover $record): string => $record->wasReceived() ? 'مستلمة' : 'قائمة')
+            ->icon(fn (CustodyHandover $record): string => $record->wasReceived()
+                ? 'heroicon-o-check-circle'
+                : 'heroicon-o-clock')
+            ->color(fn (CustodyHandover $record): string => $record->wasReceived() ? 'success' : 'warning');
+    }
+
     public static function table(Table $table): Table
     {
         return $table
@@ -444,6 +597,7 @@ class CustodyHandoverResource extends Resource
                 TextColumn::make('type')
                     ->label('الحركة')
                     ->formatStateUsing(fn (CustodyMovement|string|null $state): string => $state instanceof CustodyMovement ? $state->label() : (string) $state),
+                static::settlementColumn(),
                 TextColumn::make('cashierVault.name')->label('الصراف'),
                 TextColumn::make('mainVault.name')->label('الخزينة الرئيسية'),
                 TextColumn::make('user_name')->label('بواسطة'),
@@ -455,6 +609,17 @@ class CustodyHandoverResource extends Resource
             ])
             ->defaultSort('id', 'desc')
             ->recordActions([
+                Action::make('receiveCustody')
+                    ->label('استلام')
+                    ->icon('heroicon-o-arrow-up-tray')
+                    ->iconButton()
+                    ->color('success')
+                    ->visible(fn (CustodyHandover $record): bool => ! $record->wasReceived() && static::canCreate())
+                    ->url(fn (CustodyHandover $record): string => static::getUrl('create', [
+                        'type' => CustodyMovement::Return->value,
+                        'cashier' => $record->cashier_vault_id,
+                        'handover' => $record->id,
+                    ])),
                 ViewAction::make(),
             ]);
     }

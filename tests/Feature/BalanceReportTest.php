@@ -17,9 +17,11 @@ use App\Models\MainVaultBalance;
 use App\Models\TransferOffice;
 use App\Models\User;
 use App\Services\BalanceReport;
+use App\Services\BalanceReportPdf;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class BalanceReportTest extends TestCase
@@ -181,7 +183,7 @@ class BalanceReportTest extends TestCase
         $office->balance = '10.000';
         $office->save();
 
-        $sections = BalanceReport::sections();
+        $sections = BalanceReport::sections(true);
         $byTitle = collect($sections)->keyBy('title');
 
         $this->assertSame(['الخزينة الرئيسية', 'الزبائن', 'المكاتب الداخلية'], $byTitle->keys()->all());
@@ -210,6 +212,24 @@ class BalanceReportTest extends TestCase
         $this->assertEquals(-10.0, $totals[$usd->id]['opening']);
         $this->assertEquals(19.0, $totals[$usd->id]['current']);
 
+        $zeroCustomer = new Customer;
+        $zeroCustomer->forceFill(['name' => 'رصيد صفر', 'is_general' => false])->save();
+        $zeroBalance = CustomerBalance::query()->create([
+            'customer_id' => $zeroCustomer->id,
+            'currency_id' => $usd->id,
+            'opening_balance' => 7,
+        ]);
+        $zeroBalance->current_balance = '0.000';
+        $zeroBalance->save();
+
+        $shown = collect(BalanceReport::sections(true))->firstWhere('title', 'الزبائن');
+        $hidden = collect(BalanceReport::sections())->firstWhere('title', 'الزبائن');
+        $this->assertTrue(collect($shown['rows'])->contains(fn (array $row): bool => $row['name'] === 'رصيد صفر' && $row['opening'] === 7.0));
+        $this->assertFalse(collect($hidden['rows'])->contains(fn (array $row): bool => $row['name'] === 'رصيد صفر'));
+        $this->assertEquals(78.75, $hidden['lyd_total']);
+        $this->assertEquals(-3.0, collect(BalanceReport::totals(BalanceReport::sections(true)))->firstWhere('currency_id', $usd->id)['opening']);
+        $this->assertEquals(-10.0, collect(BalanceReport::totals(BalanceReport::sections()))->firstWhere('currency_id', $usd->id)['opening']);
+
         $admin = User::factory()->create([
             'role' => UserRole::Admin,
             'company' => 'sqlite',
@@ -227,7 +247,22 @@ class BalanceReportTest extends TestCase
             ->assertSee('المقابل بالدينار')
             ->assertSee('رأس المال')
             ->assertSee('189.750')
+            ->assertSee('تصدير PDF')
+            ->assertSee('إظهار الأرصدة الصفرية')
+            ->assertDontSee('رصيد صفر')
             ->assertDontSee('عهدة أحمد');
+
+        Livewire::actingAs($admin)
+            ->test(BalanceReportPage::class)
+            ->assertDontSee('رصيد صفر')
+            ->set('includeZeroBalances', true)
+            ->assertSee('رصيد صفر')
+            ->assertSee('سالم')
+            ->assertSee('189.750');
+
+        $pdf = BalanceReportPdf::binary();
+        $this->assertStringStartsWith('%PDF', $pdf);
+        $this->assertGreaterThan(2000, strlen($pdf));
 
         $this->actingAs($cashier)
             ->get('/admin/balance-report')
