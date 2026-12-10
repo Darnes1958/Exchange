@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AtmBankAccountBalance;
 use App\Models\BankAccountBalance;
 use App\Models\Currency;
 use App\Models\CustomerBalance;
@@ -24,6 +25,7 @@ class BalanceReport
             self::mainVaults($costs),
             self::customers($costs),
             self::bankAccounts($costs),
+            self::atmBankAccounts($costs),
             self::externalAccounts($costs),
             self::transferOffices($costs),
             self::externalOffices($costs),
@@ -167,6 +169,31 @@ class BalanceReport
             ->all();
 
         return self::section('الحسابات المصرفية', self::sort($rows));
+    }
+
+    /**
+     * @param  array<int, float>  $costs
+     */
+    private static function atmBankAccounts(array $costs): ?array
+    {
+        if (! self::hasTable('atm_bank_account_balances')) {
+            return null;
+        }
+
+        $rows = AtmBankAccountBalance::query()
+            ->with(['account.bankBranch.bank', 'currency'])
+            ->get()
+            ->map(fn (AtmBankAccountBalance $balance): array => self::row(
+                $balance->account?->label() ?: '—',
+                $balance->currency,
+                $balance->opening_balance,
+                $balance->current_balance,
+                $balance->cost_price,
+                $costs,
+            ))
+            ->all();
+
+        return self::section('حسابات مصرفية (ماكينات)', self::sort($rows));
     }
 
     /**

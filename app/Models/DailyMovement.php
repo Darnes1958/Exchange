@@ -94,6 +94,21 @@ class DailyMovement extends CompanyModel
             return ['LYD'];
         }
 
+        if (
+            $movable instanceof AtmWithdrawal
+            || $movable instanceof AtmCashDelivery
+            || $movable instanceof AtmOfficeSettlement
+            || $movable instanceof AtmBankFee
+            || in_array($this->kind, [
+                DailyMovementKind::AtmWithdrawal,
+                DailyMovementKind::AtmCashDelivery,
+                DailyMovementKind::AtmOfficeSettlement,
+                DailyMovementKind::AtmBankFee,
+            ], true)
+        ) {
+            return ['USD'];
+        }
+
         return [];
     }
 

@@ -28,6 +28,10 @@ enum DailyMovementKind: string
     case ExternalBankWithdrawal = 'external_bank_withdrawal';
     case BankTransfer = 'bank_transfer';
     case BankOperation = 'bank_operation';
+    case AtmWithdrawal = 'atm_withdrawal';
+    case AtmCashDelivery = 'atm_cash_delivery';
+    case AtmOfficeSettlement = 'atm_office_settlement';
+    case AtmBankFee = 'atm_bank_fee';
 
     public function label(): string
     {
@@ -56,6 +60,10 @@ enum DailyMovementKind: string
             self::ExternalBankWithdrawal => 'سحب حساب خارجي',
             self::BankTransfer => 'تحويل مصرفي',
             self::BankOperation => 'عملية مصرفية',
+            self::AtmWithdrawal => 'سحبة',
+            self::AtmCashDelivery => 'تسليم سحبة',
+            self::AtmOfficeSettlement => 'تسوية مكتب سحبة',
+            self::AtmBankFee => 'عمولة مصرف سحبة',
         };
     }
 

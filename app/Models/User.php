@@ -214,6 +214,31 @@ class User extends Authenticatable implements FilamentUser, HasAvatar, MustVerif
         return in_array($this->role, [UserRole::Admin, UserRole::Cashier], true);
     }
 
+    public function operationalBranchId(): ?int
+    {
+        return filled($this->branch_id) ? (int) $this->branch_id : null;
+    }
+
+    public function canTransferAtmMachines(): bool
+    {
+        return $this->role === UserRole::SupperAdmin;
+    }
+
+    public function canAccessAtmMachineBranch(mixed $branchId): bool
+    {
+        if (in_array($this->role, [UserRole::Prog, UserRole::SupperAdmin], true)) {
+            return true;
+        }
+
+        if (! $this->worksInBranch()) {
+            return false;
+        }
+
+        $ownBranchId = $this->operationalBranchId();
+
+        return $ownBranchId !== null && (int) $branchId === $ownBranchId;
+    }
+
     public function screenTitle(): string
     {
         $screen = match ($this->role) {
