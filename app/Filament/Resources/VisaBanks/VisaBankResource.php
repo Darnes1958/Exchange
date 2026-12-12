@@ -2,7 +2,7 @@
 
 namespace App\Filament\Resources\VisaBanks;
 
-use App\Filament\Concerns\ShowsInCashierDataLists;
+use App\Filament\Concerns\ShowsInCashierVisaGroup;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\VisaBanks\Pages\CreateVisaBank;
 use App\Filament\Resources\VisaBanks\Pages\EditVisaBank;
@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class VisaBankResource extends Resource
 {
-    use ShowsInCashierDataLists;
+    use ShowsInCashierVisaGroup;
 
     protected static ?string $model = VisaBank::class;
 
@@ -34,11 +34,11 @@ class VisaBankResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-building-office';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'البطاقات';
+    protected static string|\UnitEnum|null $navigationGroup = 'الفيزا';
 
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = 4;
 
-    protected static ?int $cashierNavigationSort = 23;
+    protected static ?int $cashierNavigationSort = 7;
 
     public static function canDelete(Model $record): bool
     {

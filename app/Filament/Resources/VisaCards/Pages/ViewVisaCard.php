@@ -12,6 +12,8 @@ class ViewVisaCard extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            VisaCardResource::deliveryAction(),
+            VisaCardResource::lostFeeAction(),
             VisaCardResource::matchAction(),
             VisaCardResource::reserveAction(),
             VisaCardResource::depositAction(),

@@ -50,7 +50,7 @@ class VoucherResource extends Resource
 
     protected static ?int $navigationSort = 4;
 
-    protected static ?int $cashierNavigationSort = 5;
+    protected static ?int $cashierNavigationSort = 8;
 
     public static function canCreate(): bool
     {

@@ -98,14 +98,20 @@ class DailyMovement extends CompanyModel
             $movable instanceof AtmWithdrawal
             || $movable instanceof AtmCashDelivery
             || $movable instanceof AtmOfficeSettlement
+            || $movable instanceof AtmExternalFunding
             || $movable instanceof AtmBankFee
             || in_array($this->kind, [
                 DailyMovementKind::AtmWithdrawal,
                 DailyMovementKind::AtmCashDelivery,
                 DailyMovementKind::AtmOfficeSettlement,
+                DailyMovementKind::AtmExternalFunding,
                 DailyMovementKind::AtmBankFee,
             ], true)
         ) {
+            if ($movable instanceof AtmExternalFunding && $movable->currency) {
+                return [(string) $movable->currency->code];
+            }
+
             return ['USD'];
         }
 

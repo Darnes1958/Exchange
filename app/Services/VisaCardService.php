@@ -50,6 +50,10 @@ class VisaCardService
             $purchasePrice = self::money($data['purchase_price'] ?? 0);
             $purchaseUsd = self::money($data['purchase_usd_balance'] ?? 0);
             $account = trim((string) ($data['account_number'] ?? ''));
+            $settlement = self::settlement($data['settlement'] ?? VisaCardSettlement::Cash->value);
+            $payBank = $settlement === VisaCardSettlement::Bank
+                ? self::localBank($data['bank_account_id'] ?? null)
+                : null;
 
             if ((float) $purchasePrice <= 0) {
                 throw ValidationException::withMessages([
@@ -69,11 +73,13 @@ class VisaCardService
                 ]);
             }
 
+            $paidAmount = self::resolvePurchasePaidAmount($supplier, $purchasePrice, $data['paid_amount'] ?? null);
+
             $branch = self::branch($bank, $data['visa_bank_branch_id'] ?? null);
 
             $stage = (float) $purchaseUsd > 0 ? VisaCardStage::Loaded : VisaCardStage::New;
 
-            self::payLyd($vault, $purchasePrice, VisaCardSettlement::Cash, null, false, 'purchase_price');
+            self::payLyd($vault, $paidAmount, $settlement, $payBank, false, 'paid_amount');
 
             $card = new VisaCard([
                 'code' => self::uniqueCode(),
@@ -89,6 +95,9 @@ class VisaCardService
                 'purchase_usd_balance' => $purchaseUsd,
                 'usd_balance' => $purchaseUsd,
                 'purchase_price' => $purchasePrice,
+                'paid_amount' => $paidAmount,
+                'purchase_settlement' => $settlement,
+                'purchase_bank_account_id' => $payBank?->id,
                 'total_cost' => $purchasePrice,
                 'stage' => $stage,
                 'work_day_id' => $workDay->id,
@@ -99,13 +108,26 @@ class VisaCardService
             ]);
             $card->save();
 
+            VisaSupplierVoucherService::recordPurchasePayment(
+                $card,
+                $supplier,
+                $purchasePrice,
+                $paidAmount,
+                $settlement,
+                $payBank,
+                $user,
+                $workDay,
+                $vault,
+            );
+
             self::event($card, $user, $workDay, $vault, [
                 'type' => VisaCardEventType::Purchase,
                 'stage' => $stage,
                 'event_date' => $workDay->work_date?->toDateString() ?? now()->toDateString(),
-                'lyd_amount' => $purchasePrice,
+                'lyd_amount' => $paidAmount,
                 'usd_amount' => $purchaseUsd,
-                'settlement' => VisaCardSettlement::Cash,
+                'settlement' => $settlement,
+                'bank_account_id' => $payBank?->id,
             ]);
 
             return $card;
@@ -129,6 +151,12 @@ class VisaCardService
                 ]);
             }
 
+            if ($locked->isReturned()) {
+                throw ValidationException::withMessages([
+                    'stage' => 'البطاقة المرجعة لا تُلغى ولا تُتابَع.',
+                ]);
+            }
+
             if ((int) $locked->work_day_id !== (int) $workDay->id || (int) $locked->user_id !== (int) $user->id || (int) $locked->cashier_vault_id !== (int) $vault->id) {
                 throw ValidationException::withMessages([
                     'stage' => 'الإلغاء لصراف البطاقة وفي يوم عملها المفتوح فقط.',
@@ -145,7 +173,16 @@ class VisaCardService
                 ]);
             }
 
-            self::payLyd($vault, self::money($locked->purchase_price), VisaCardSettlement::Cash, null, true, 'purchase_price');
+            $refund = self::money($locked->paid_amount ?? $locked->purchase_price);
+            $refundSettlement = $locked->purchase_settlement instanceof VisaCardSettlement
+                ? $locked->purchase_settlement
+                : VisaCardSettlement::Cash;
+            $refundBank = $refundSettlement === VisaCardSettlement::Bank && filled($locked->purchase_bank_account_id)
+                ? self::localBank($locked->purchase_bank_account_id)
+                : null;
+
+            self::payLyd($vault, $refund, $refundSettlement, $refundBank, true, 'paid_amount');
+            VisaSupplierVoucherService::reversePurchasePayment($locked);
             $locked->stage = VisaCardStage::Cancelled;
             $locked->save();
 
@@ -153,9 +190,50 @@ class VisaCardService
                 'type' => VisaCardEventType::Cancel,
                 'stage' => VisaCardStage::Cancelled,
                 'event_date' => $workDay->work_date?->toDateString() ?? now()->toDateString(),
-                'lyd_amount' => $locked->purchase_price,
+                'lyd_amount' => $refund,
                 'usd_amount' => $locked->usd_balance,
+                'settlement' => $refundSettlement,
+                'bank_account_id' => $refundBank?->id,
+            ]);
+
+            return $locked;
+        });
+    }
+
+    /**
+     * بدل فاقد: رسوم تُضاف للتكلفة في أي مرحلة دون تغيير تسلسل البطاقة.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function chargeLostFee(VisaCard $card, array $data, ?User $user): VisaCard
+    {
+        OpeningPhase::assertOperationsAllowed();
+        WorkDayGate::assertToday();
+
+        $connection = (new VisaCard)->getConnectionName();
+
+        return DB::connection($connection)->transaction(function () use ($card, $data, $user): VisaCard {
+            [$user, $workDay, $vault] = self::cashierContext($user, 'لا يمكن تسجيل بدل فاقد قبل افتتاح العمل اليومي.');
+            $locked = self::lockedForLostFee($card);
+            $amount = self::money($data['lyd_amount'] ?? 0);
+
+            if ((float) $amount <= 0) {
+                throw ValidationException::withMessages([
+                    'lyd_amount' => 'أدخل مبلغ بدل الفاقد أكبر من صفر.',
+                ]);
+            }
+
+            self::payLyd($vault, $amount, VisaCardSettlement::Cash, null, false, 'lyd_amount');
+            $locked->total_cost = self::money((float) $locked->total_cost + (float) $amount);
+            $locked->save();
+
+            self::event($locked, $user, $workDay, $vault, [
+                'type' => VisaCardEventType::LostFee,
+                'stage' => $locked->stage,
+                'event_date' => self::eventDate($data['event_date'] ?? null),
+                'lyd_amount' => $amount,
                 'settlement' => VisaCardSettlement::Cash,
+                'notes' => self::notes($data['notes'] ?? null),
             ]);
 
             return $locked;
@@ -475,6 +553,31 @@ class VisaCardService
             ]);
         }
 
+        if ($locked->isReturned()) {
+            throw ValidationException::withMessages([
+                'stage' => 'البطاقة المرجعة لا تُتابَع ولا تُجرى عليها أي عمليات.',
+            ]);
+        }
+
+        return $locked;
+    }
+
+    private static function lockedForLostFee(VisaCard $card): VisaCard
+    {
+        $locked = VisaCard::query()->lockForUpdate()->find($card->id);
+
+        if (! $locked instanceof VisaCard || $locked->stage === VisaCardStage::Cancelled) {
+            throw ValidationException::withMessages([
+                'stage' => 'لا يمكن تسجيل بدل فاقد على بطاقة ملغاة.',
+            ]);
+        }
+
+        if ($locked->isReturned()) {
+            throw ValidationException::withMessages([
+                'stage' => 'البطاقة المرجعة لا تُجرى عليها أي عمليات.',
+            ]);
+        }
+
         return $locked;
     }
 
@@ -595,6 +698,29 @@ class VisaCardService
         return $supplier;
     }
 
+    private static function resolvePurchasePaidAmount(VisaSupplier $supplier, string $purchasePrice, mixed $paidRaw): string
+    {
+        if ($supplier->is_general) {
+            return $purchasePrice;
+        }
+
+        $paid = self::money($paidRaw ?? 0);
+
+        if ((float) $paid <= 0) {
+            throw ValidationException::withMessages([
+                'paid_amount' => 'أدخل المبلغ المدفوع أكبر من صفر.',
+            ]);
+        }
+
+        if (self::exceeds($paid, $purchasePrice)) {
+            throw ValidationException::withMessages([
+                'paid_amount' => 'المدفوع لا يتجاوز ثمن البطاقة '.$purchasePrice.'.',
+            ]);
+        }
+
+        return $paid;
+    }
+
     private static function settlement(mixed $value): VisaCardSettlement
     {
         $settlement = $value instanceof VisaCardSettlement
@@ -603,7 +729,7 @@ class VisaCardService
 
         if (! $settlement instanceof VisaCardSettlement) {
             throw ValidationException::withMessages([
-                'settlement' => 'حدد كاش أو مصرفي.',
+                'settlement' => 'حدد نقدي أو صك.',
             ]);
         }
 

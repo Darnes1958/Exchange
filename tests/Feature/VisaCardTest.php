@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\BankAccountType;
 use App\Enums\BranchMode;
 use App\Enums\UserRole;
+use App\Enums\VisaCardEventType;
 use App\Enums\VisaCardSettlement;
 use App\Enums\VisaCardStage;
 use App\Enums\WorkDayStatus;
@@ -25,8 +26,11 @@ use App\Models\VisaBankBranch;
 use App\Models\VisaCard;
 use App\Models\VisaCardHolder;
 use App\Models\VisaSupplier;
+use App\Models\VisaSupplierBalance;
+use App\Models\VisaSupplierVoucher;
 use App\Models\WorkDay;
 use App\Services\VisaCardService;
+use App\Services\VisaSupplierBalanceLedger;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
@@ -168,8 +172,55 @@ class VisaCardTest extends TestCase
         $this->assertSame(VisaCardStage::New, $card->stage);
         $this->assertEqualsWithDelta(0, (float) $card->usd_balance, 0.001);
         $this->assertEqualsWithDelta(100, (float) $card->total_cost, 0.001);
+        $this->assertEqualsWithDelta(100, (float) $card->paid_amount, 0.001);
+        $this->assertSame(VisaCardSettlement::Cash, $card->purchase_settlement);
         $this->assertEqualsWithDelta(9900, $this->vaultLyd(), 0.001);
         $this->assertSame(1, $card->events()->count());
+        $this->assertSame(1, VisaSupplierVoucher::query()->where('visa_card_id', $card->id)->count());
+        $this->assertSame(0, VisaSupplierBalance::query()->count());
+    }
+
+    public function test_known_supplier_can_pay_partial_cash_and_general_must_pay_full(): void
+    {
+        $known = new VisaSupplier;
+        $known->name = 'مورد معروف';
+        $known->phone = '0922222222';
+        $known->is_general = false;
+        $known->save();
+
+        $card = VisaCardService::purchase($this->payload('4111111111111188', 0, 100, [
+            'visa_supplier_id' => $known->id,
+            'paid_amount' => 40,
+            'settlement' => VisaCardSettlement::Cash->value,
+        ]), $this->cashier);
+
+        $this->assertEqualsWithDelta(40, (float) $card->paid_amount, 0.001);
+        $this->assertEqualsWithDelta(100, (float) $card->purchase_price, 0.001);
+        $this->assertEqualsWithDelta(100, (float) $card->total_cost, 0.001);
+        $this->assertEqualsWithDelta(9960, $this->vaultLyd(), 0.001);
+        $this->assertEqualsWithDelta(60, (float) VisaSupplierBalanceLedger::currentLyd((int) $known->id), 0.001);
+        $this->assertTrue(VisaSupplierVoucher::query()->where('visa_card_id', $card->id)->exists());
+
+        try {
+            VisaCardService::purchase($this->payload('4111111111111187', 0, 100, [
+                'visa_supplier_id' => $known->id,
+                'paid_amount' => 150,
+            ]), $this->cashier);
+            $this->fail('توقع رفض مدفوع أكبر من ثمن البطاقة.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('paid_amount', $exception->errors());
+        }
+
+        $bankPaid = VisaCardService::purchase($this->payload('4111111111111186', 0, 80, [
+            'visa_supplier_id' => $known->id,
+            'paid_amount' => 80,
+            'settlement' => VisaCardSettlement::Bank->value,
+            'bank_account_id' => $this->localBank->id,
+        ]), $this->cashier);
+
+        $this->assertSame(VisaCardSettlement::Bank, $bankPaid->purchase_settlement);
+        $this->assertEqualsWithDelta(420, $this->bankLyd(), 0.001);
+        $this->assertEqualsWithDelta(9960, $this->vaultLyd(), 0.001);
     }
 
     public function test_empty_card_passes_matching_reservation_and_deposit(): void
@@ -197,6 +248,89 @@ class VisaCardTest extends TestCase
         $this->assertEqualsWithDelta(50, (float) $deposited->usd_balance, 0.001);
         $this->assertEqualsWithDelta(9650, $this->vaultLyd(), 0.001);
         $this->assertSame(4, $deposited->events()->count());
+    }
+
+    public function test_delivery_date_marks_card_as_delivered_to_holder(): void
+    {
+        $card = VisaCardService::purchase($this->payload('4111111111111199', 0, 100), $this->cashier);
+
+        $this->assertFalse($card->isDelivered());
+        $this->assertSame('لم تسلم', $card->deliveryStatusLabel());
+
+        $card->delivered_at = now()->toDateString();
+        $card->save();
+
+        $card->refresh();
+        $this->assertTrue($card->isDelivered());
+        $this->assertStringContainsString('مسلمة بتاريخ', $card->deliveryStatusLabel());
+    }
+
+    public function test_lost_fee_can_be_charged_at_any_stage_without_changing_stage(): void
+    {
+        $card = VisaCardService::purchase($this->payload('4111111111111197', 0, 100), $this->cashier);
+        $this->assertSame(VisaCardStage::New, $card->stage);
+
+        $afterNew = VisaCardService::chargeLostFee($card, [
+            'lyd_amount' => 25,
+            'event_date' => now()->toDateString(),
+        ], $this->cashier);
+
+        $this->assertSame(VisaCardStage::New, $afterNew->stage);
+        $this->assertEqualsWithDelta(125, (float) $afterNew->total_cost, 0.001);
+        $this->assertEqualsWithDelta(9875, $this->vaultLyd(), 0.001);
+        $this->assertTrue($afterNew->events()->where('type', VisaCardEventType::LostFee->value)->exists());
+
+        $matched = VisaCardService::match($afterNew, ['lyd_amount' => 0, 'event_date' => now()->toDateString()], $this->cashier);
+        $afterMatch = VisaCardService::chargeLostFee($matched, [
+            'lyd_amount' => 10,
+            'event_date' => now()->toDateString(),
+        ], $this->cashier);
+
+        $this->assertSame(VisaCardStage::Matching, $afterMatch->stage);
+        $this->assertEqualsWithDelta(135, (float) $afterMatch->total_cost, 0.001);
+        $this->assertEqualsWithDelta(9865, $this->vaultLyd(), 0.001);
+
+        $sold = VisaCardService::sell($afterMatch, [
+            'sold_to' => 'خالد',
+            'sale_price' => 200,
+            'settlement' => VisaCardSettlement::Cash->value,
+        ], $this->cashier);
+        $afterSale = VisaCardService::chargeLostFee($sold, [
+            'lyd_amount' => 5,
+            'event_date' => now()->toDateString(),
+        ], $this->cashier);
+
+        $this->assertSame(VisaCardStage::Sold, $afterSale->stage);
+        $this->assertEqualsWithDelta(140, (float) $afterSale->total_cost, 0.001);
+    }
+
+    public function test_returned_card_is_delivered_and_blocks_further_operations(): void
+    {
+        $card = VisaCardService::purchase($this->payload('4111111111111198', 50, 400), $this->cashier);
+
+        $card->returned_at = now()->toDateString();
+        $card->delivered_at = $card->delivered_at ?? $card->returned_at;
+        $card->save();
+        $card->refresh();
+
+        $this->assertTrue($card->isReturned());
+        $this->assertTrue($card->isDelivered());
+        $this->assertTrue($card->blocksOperations());
+        $this->assertFalse($card->canSell());
+        $this->assertFalse($card->canWithdraw());
+        $this->assertStringContainsString('مرجعة بتاريخ', $card->deliveryStatusLabel());
+
+        try {
+            VisaCardService::sell($card, [
+                'sold_to' => 'خالد',
+                'sale_price' => 500,
+                'settlement' => VisaCardSettlement::Cash->value,
+            ], $this->cashier);
+            $this->fail('توقع رفض بيع بطاقة مرجعة.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('stage', $exception->errors());
+            $this->assertStringContainsString('مرجعة', (string) $exception->errors()['stage'][0]);
+        }
     }
 
     public function test_loaded_purchase_skips_filling_and_can_be_sold(): void
@@ -339,7 +473,7 @@ class VisaCardTest extends TestCase
             VisaCardService::purchase($this->payload('4111111111111122', 0, 50), $this->cashier);
             $this->fail('توقع رفض الشراء فوق رصيد العهدة.');
         } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('purchase_price', $exception->errors());
+            $this->assertArrayHasKey('paid_amount', $exception->errors());
         }
 
         $this->assertSame(0, VisaCard::query()->count());
@@ -413,6 +547,8 @@ class VisaCardTest extends TestCase
             'visa_supplier_id' => $this->supplier->id,
             'purchase_usd_balance' => $usd,
             'purchase_price' => $price,
+            'paid_amount' => $price,
+            'settlement' => VisaCardSettlement::Cash->value,
         ], $overrides);
     }
 
@@ -589,6 +725,9 @@ class VisaCardTest extends TestCase
             $table->decimal('purchase_usd_balance', 18, 3)->default(0);
             $table->decimal('usd_balance', 18, 3)->default(0);
             $table->decimal('purchase_price', 18, 3);
+            $table->decimal('paid_amount', 18, 3)->nullable();
+            $table->string('purchase_settlement', 16)->nullable();
+            $table->unsignedBigInteger('purchase_bank_account_id')->nullable();
             $table->decimal('total_cost', 18, 3);
             $table->string('stage', 16);
             $table->foreignId('work_day_id')->constrained('work_days');
@@ -605,6 +744,8 @@ class VisaCardTest extends TestCase
             $table->decimal('usd_unit_cost', 18, 6)->nullable();
             $table->dateTime('withdrawn_at')->nullable();
             $table->text('notes')->nullable();
+            $table->date('delivered_at')->nullable();
+            $table->date('returned_at')->nullable();
             $table->timestamps();
         });
 
@@ -627,6 +768,33 @@ class VisaCardTest extends TestCase
             $table->foreignId('cashier_vault_id')->constrained('cashier_vaults');
             $table->unsignedBigInteger('user_id')->nullable();
             $table->string('user_name')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('visa_supplier_balances', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('visa_supplier_id')->constrained('visa_suppliers')->cascadeOnDelete();
+            $table->foreignId('currency_id')->constrained('currencies');
+            $table->decimal('opening_balance', 18, 3)->default(0);
+            $table->decimal('current_balance', 18, 3)->default(0);
+            $table->timestamps();
+            $table->unique(['visa_supplier_id', 'currency_id']);
+        });
+
+        Schema::create('visa_supplier_vouchers', function (Blueprint $table): void {
+            $table->id();
+            $table->string('type', 16);
+            $table->foreignId('visa_supplier_id')->constrained('visa_suppliers');
+            $table->decimal('amount', 18, 3);
+            $table->date('voucher_date');
+            $table->string('settlement', 16)->default('cash');
+            $table->unsignedBigInteger('bank_account_id')->nullable();
+            $table->foreignId('visa_card_id')->nullable()->constrained('visa_cards')->nullOnDelete();
+            $table->foreignId('work_day_id')->constrained('work_days');
+            $table->foreignId('cashier_vault_id')->nullable()->constrained('cashier_vaults');
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->string('user_name')->nullable();
+            $table->text('notes')->nullable();
             $table->timestamps();
         });
 

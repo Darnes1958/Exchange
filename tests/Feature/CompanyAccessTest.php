@@ -191,12 +191,14 @@ class CompanyAccessTest extends TestCase
         $this->actingAs($this->generalManager);
 
         Livewire::test(EditUser::class, ['record' => $cashier->getKey()])
-            ->assertFormFieldVisible('password')
+            ->assertFormFieldVisible('reset_password')
+            ->assertFormFieldHidden('password')
             ->fillForm([
                 'name' => $cashier->name,
                 'email' => $cashier->email,
                 'role' => UserRole::Cashier->value,
                 'company' => 'sqlite',
+                'reset_password' => true,
                 'password' => 'general-password',
             ])
             ->call('save')

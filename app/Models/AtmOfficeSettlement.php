@@ -13,7 +13,7 @@ class AtmOfficeSettlement extends CompanyModel
         'atm_withdrawal_id',
         'work_day_id',
         'external_office_id',
-        'external_account_id',
+        'atm_external_account_id',
         'amount_usd',
         'user_id',
         'user_name',
@@ -44,6 +44,6 @@ class AtmOfficeSettlement extends CompanyModel
 
     public function externalAccount(): BelongsTo
     {
-        return $this->belongsTo(ExternalAccount::class);
+        return $this->belongsTo(AtmExternalAccount::class, 'atm_external_account_id');
     }
 }

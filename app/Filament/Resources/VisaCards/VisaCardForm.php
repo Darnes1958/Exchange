@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\VisaCards;
 
+use App\Enums\VisaCardSettlement;
+use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
 use App\Models\VisaBank;
 use App\Models\VisaBankBranch;
@@ -10,11 +12,13 @@ use App\Models\VisaCardHolder;
 use App\Models\VisaSupplier;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\HtmlString;
 
 class VisaCardForm
 {
@@ -41,6 +45,31 @@ class VisaCardForm
                 ->label('إجمالي التكلفة')
                 ->visible(fn (string $operation): bool => $operation === 'view')
                 ->content(fn (?VisaCard $record): string => $record ? number_format((float) $record->total_cost, 3, '.', ',') : '—'),
+            Placeholder::make('delivery_view')
+                ->label('التسليم لصاحب البطاقة')
+                ->visible(fn (string $operation): bool => $operation === 'view')
+                ->content(function (?VisaCard $record): HtmlString|string {
+                    if (! $record instanceof VisaCard) {
+                        return '—';
+                    }
+
+                    if ($record->isReturned()) {
+                        return new HtmlString(
+                            '<span style="color:#b91c1c;font-weight:700">مرجعة</span>'
+                            .' بتاريخ '.$record->returned_at?->format('Y-m-d')
+                            .' — توقفت العمليات عليها وتُعدّ مسلّمة.'
+                        );
+                    }
+
+                    if (filled($record->delivered_at)) {
+                        return new HtmlString(
+                            '<span style="color:#15803d;font-weight:700">مسلمة</span>'
+                            .' بتاريخ '.$record->delivered_at?->format('Y-m-d')
+                        );
+                    }
+
+                    return new HtmlString('<span style="color:#b45309;font-weight:700">لم تسلم</span>');
+                }),
             Select::make('visa_supplier_id')
                 ->label('الزبون المورد')
                 ->relationship('supplier', 'name', fn (Builder $query): Builder => $query->orderBy('id'))
@@ -48,8 +77,14 @@ class VisaCardForm
                 ->getOptionLabelFromRecordUsing(fn (VisaSupplier $supplier): string => $supplier->is_general ? 'بسام (عام)' : $supplier->name)
                 ->searchable()
                 ->preload()
+                ->live()
                 ->required()
                 ->native(false)
+                ->afterStateUpdated(function (Get $get, Set $set): void {
+                    if (static::supplierIsGeneral($get('visa_supplier_id'))) {
+                        $set('paid_amount', $get('purchase_price'));
+                    }
+                })
                 ->createOptionForm(fn (): array => [
                     TextInput::make('name')->label('الاسم')->required()->maxLength(255),
                     TextInput::make('phone')->label('الهاتف')->tel()->maxLength(30),
@@ -169,7 +204,59 @@ class VisaCardForm
                 ->numeric()
                 ->minValue(0.001)
                 ->required()
+                ->live(onBlur: true)
+                ->afterStateUpdated(function (Get $get, Set $set, mixed $state): void {
+                    if (static::supplierIsGeneral($get('visa_supplier_id'))) {
+                        $set('paid_amount', $state);
+                    }
+                })
                 ->extraInputAttributes(['data-number-decimals' => '3']),
+            TextInput::make('paid_amount')
+                ->label('المدفوع')
+                ->numeric()
+                ->minValue(0.001)
+                ->required()
+                ->live(onBlur: true)
+                ->default(fn (Get $get): mixed => $get('purchase_price'))
+                ->disabled(fn (Get $get): bool => static::supplierIsGeneral($get('visa_supplier_id')))
+                ->dehydrated()
+                ->visible(fn (string $operation): bool => $operation !== 'view')
+                ->helperText(fn (Get $get): string => static::supplierIsGeneral($get('visa_supplier_id'))
+                    ? 'الزبون العام: يُدفع كامل ثمن البطاقة.'
+                    : 'زبون معروف: أدخل المدفوع بما لا يتجاوز ثمن البطاقة.')
+                ->extraInputAttributes(['data-number-decimals' => '3']),
+            Radio::make('settlement')
+                ->label('طريقة الدفع')
+                ->options([
+                    VisaCardSettlement::Cash->value => 'نقدي',
+                    VisaCardSettlement::Bank->value => 'صك',
+                ])
+                ->default(VisaCardSettlement::Cash->value)
+                ->inline()
+                ->live()
+                ->required()
+                ->visible(fn (string $operation): bool => $operation !== 'view')
+                ->helperText('نقدي من خزينة الصراف، وصك من حساب مصرفي محلي.'),
+            ...LocalBankAccountSelect::make(
+                'bank_account_id',
+                fn (Get $get): bool => $get('settlement') === VisaCardSettlement::Bank->value,
+            ),
+            Placeholder::make('paid_view')
+                ->label('المدفوع عند الشراء')
+                ->visible(fn (string $operation): bool => $operation === 'view')
+                ->content(function (?VisaCard $record): string {
+                    if (! $record instanceof VisaCard) {
+                        return '—';
+                    }
+
+                    $paid = number_format((float) ($record->paid_amount ?? $record->purchase_price), 3, '.', ',');
+                    $method = match ($record->purchase_settlement) {
+                        VisaCardSettlement::Bank => 'صك',
+                        default => 'نقدي',
+                    };
+
+                    return $paid.' — '.$method;
+                }),
             Placeholder::make('purchase_path')
                 ->label('المسار')
                 ->columnSpanFull()
@@ -181,5 +268,14 @@ class VisaCardForm
                 ->rows(2)
                 ->columnSpanFull(),
         ];
+    }
+
+    private static function supplierIsGeneral(mixed $supplierId): bool
+    {
+        if (blank($supplierId)) {
+            return true;
+        }
+
+        return VisaSupplier::query()->whereKey($supplierId)->where('is_general', true)->exists();
     }
 }

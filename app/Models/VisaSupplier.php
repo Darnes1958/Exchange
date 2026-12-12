@@ -45,6 +45,16 @@ class VisaSupplier extends CompanyModel
         return $this->hasMany(VisaCard::class);
     }
 
+    public function balances(): HasMany
+    {
+        return $this->hasMany(VisaSupplierBalance::class);
+    }
+
+    public function vouchers(): HasMany
+    {
+        return $this->hasMany(VisaSupplierVoucher::class);
+    }
+
     public static function generalId(): ?int
     {
         $id = static::query()->where('is_general', true)->value('id');

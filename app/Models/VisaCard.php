@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\VisaCardSettlement;
 use App\Enums\VisaCardStage;
 use App\Models\Concerns\HasDailyMovements;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,6 +26,9 @@ class VisaCard extends CompanyModel
         'purchase_usd_balance',
         'usd_balance',
         'purchase_price',
+        'paid_amount',
+        'purchase_settlement',
+        'purchase_bank_account_id',
         'total_cost',
         'stage',
         'work_day_id',
@@ -41,6 +45,8 @@ class VisaCard extends CompanyModel
         'usd_unit_cost',
         'withdrawn_at',
         'notes',
+        'delivered_at',
+        'returned_at',
     ];
 
     protected function casts(): array
@@ -50,6 +56,8 @@ class VisaCard extends CompanyModel
             'purchase_usd_balance' => 'decimal:3',
             'usd_balance' => 'decimal:3',
             'purchase_price' => 'decimal:3',
+            'paid_amount' => 'decimal:3',
+            'purchase_settlement' => VisaCardSettlement::class,
             'total_cost' => 'decimal:3',
             'sale_price' => 'decimal:3',
             'profit' => 'decimal:3',
@@ -59,7 +67,62 @@ class VisaCard extends CompanyModel
             'withdraw_net' => 'decimal:3',
             'usd_unit_cost' => 'decimal:6',
             'withdrawn_at' => 'datetime',
+            'delivered_at' => 'date',
+            'returned_at' => 'date',
         ];
+    }
+
+    public function isReturned(): bool
+    {
+        return filled($this->returned_at);
+    }
+
+    public function isDelivered(): bool
+    {
+        return filled($this->delivered_at) || $this->isReturned();
+    }
+
+    public function blocksOperations(): bool
+    {
+        return $this->isReturned() || $this->stage === VisaCardStage::Cancelled;
+    }
+
+    public function deliveryStatusLabel(): string
+    {
+        if ($this->isReturned()) {
+            return 'مرجعة بتاريخ '.$this->returned_at?->format('Y-m-d');
+        }
+
+        if (filled($this->delivered_at)) {
+            return 'مسلمة بتاريخ '.$this->delivered_at?->format('Y-m-d');
+        }
+
+        return 'لم تسلم';
+    }
+
+    /**
+     * @return 'pending'|'delivered'|'returned'
+     */
+    public function handoverStatus(): string
+    {
+        if ($this->isReturned()) {
+            return 'returned';
+        }
+
+        if (filled($this->delivered_at)) {
+            return 'delivered';
+        }
+
+        return 'pending';
+    }
+
+    public function handoverDate(): ?string
+    {
+        if ($this->isReturned()) {
+            return $this->returned_at?->format('Y-m-d');
+        }
+
+        return $this->delivered_at?->format('Y-m-d');
     }
 
     public function bank(): BelongsTo
@@ -75,6 +138,11 @@ class VisaCard extends CompanyModel
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(VisaSupplier::class, 'visa_supplier_id');
+    }
+
+    public function purchaseBankAccount(): BelongsTo
+    {
+        return $this->belongsTo(BankAccount::class, 'purchase_bank_account_id');
     }
 
     public function events(): HasMany
@@ -105,26 +173,36 @@ class VisaCard extends CompanyModel
 
     public function canMatch(): bool
     {
-        return $this->stage === VisaCardStage::New;
+        return ! $this->blocksOperations() && $this->stage === VisaCardStage::New;
     }
 
     public function canReserve(): bool
     {
-        return $this->stage === VisaCardStage::Matching;
+        return ! $this->blocksOperations() && $this->stage === VisaCardStage::Matching;
     }
 
     public function canDeposit(): bool
     {
-        return $this->stage === VisaCardStage::Reserved;
+        return ! $this->blocksOperations() && $this->stage === VisaCardStage::Reserved;
     }
 
     public function canSell(): bool
     {
-        return $this->stage instanceof VisaCardStage && $this->stage->isOpen();
+        return ! $this->blocksOperations()
+            && $this->stage instanceof VisaCardStage
+            && $this->stage->isOpen();
     }
 
     public function canWithdraw(): bool
     {
         return $this->canSell() && (float) $this->usd_balance > 0;
+    }
+
+    /**
+     * بدل الفاقد رسوم مستقلة عن تسلسل المراحل، ومتاح في أي مرحلة ما عدا الملغاة/المرجعة.
+     */
+    public function canChargeLostFee(): bool
+    {
+        return ! $this->isReturned() && $this->stage !== VisaCardStage::Cancelled;
     }
 }

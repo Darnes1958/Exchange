@@ -10,6 +10,9 @@ use App\Enums\UserRole;
 use App\Enums\WorkDayStatus;
 use App\Models\AtmBankAccount;
 use App\Models\AtmBankAccountBalance;
+use App\Models\AtmExternalAccount;
+use App\Models\AtmExternalAccountBalance;
+use App\Models\AtmExternalFunding;
 use App\Models\AtmMachine;
 use App\Models\Branch;
 use App\Models\CashierVault;
@@ -18,6 +21,8 @@ use App\Models\CompanySetting;
 use App\Models\Currency;
 use App\Models\ExternalOffice;
 use App\Models\ExternalOfficeBalance;
+use App\Models\LocalBank;
+use App\Models\LocalBankBranch;
 use App\Models\User;
 use App\Models\WorkDay;
 use App\Services\AtmWithdrawalService;
@@ -32,6 +37,8 @@ class AtmWithdrawalTest extends TestCase
     use RefreshDatabase;
 
     private User $manager;
+
+    private User $cashier;
 
     private Currency $usd;
 
@@ -127,21 +134,33 @@ class AtmWithdrawalTest extends TestCase
             $table->timestamps();
             $table->unique(['external_office_id', 'currency_id']);
         });
-        Schema::create('external_accounts', function (Blueprint $table): void {
+        Schema::create('atm_external_accounts', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
-            $table->unsignedBigInteger('country_id')->nullable();
             $table->boolean('is_active')->default(true);
-            $table->integer('sort_order')->default(100);
+            $table->text('notes')->nullable();
             $table->timestamps();
         });
-        Schema::create('external_account_balances', function (Blueprint $table): void {
+        Schema::create('atm_external_account_balances', function (Blueprint $table): void {
             $table->id();
-            $table->unsignedBigInteger('external_account_id');
+            $table->unsignedBigInteger('atm_external_account_id');
             $table->unsignedBigInteger('currency_id');
             $table->decimal('opening_balance', 18, 3)->default(0);
             $table->decimal('current_balance', 18, 3)->default(0);
-            $table->decimal('cost_price', 18, 6)->nullable();
+            $table->timestamps();
+            $table->unique(['atm_external_account_id', 'currency_id'], 'atm_ext_acc_bal_account_currency_unique');
+        });
+        Schema::create('atm_external_fundings', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('work_day_id');
+            $table->unsignedBigInteger('atm_machine_id');
+            $table->unsignedBigInteger('atm_bank_account_id');
+            $table->unsignedBigInteger('atm_external_account_id');
+            $table->unsignedBigInteger('currency_id');
+            $table->decimal('amount', 18, 3);
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->string('user_name')->nullable();
+            $table->text('notes')->nullable();
             $table->timestamps();
         });
         Schema::create('work_days', function (Blueprint $table): void {
@@ -199,9 +218,11 @@ class AtmWithdrawalTest extends TestCase
             $table->id();
             $table->string('name');
             $table->unsignedBigInteger('atm_bank_account_id');
+            $table->unsignedBigInteger('atm_external_account_id')->nullable()->unique();
             $table->unsignedBigInteger('branch_id');
             $table->unsignedBigInteger('external_office_id')->nullable();
             $table->decimal('bank_fee_rate', 9, 3)->default(0);
+            $table->decimal('current_balance', 18, 3)->default(0);
             $table->boolean('is_active')->default(true);
             $table->text('notes')->nullable();
             $table->timestamps();
@@ -249,7 +270,7 @@ class AtmWithdrawalTest extends TestCase
             $table->unsignedBigInteger('atm_withdrawal_id');
             $table->unsignedBigInteger('work_day_id');
             $table->unsignedBigInteger('external_office_id');
-            $table->unsignedBigInteger('external_account_id');
+            $table->unsignedBigInteger('atm_external_account_id')->nullable();
             $table->decimal('amount_usd', 18, 3);
             $table->unsignedBigInteger('user_id')->nullable();
             $table->string('user_name')->nullable();
@@ -283,7 +304,7 @@ class AtmWithdrawalTest extends TestCase
             'branch_id' => $branch->id,
             'name' => 'المدير',
         ]);
-        $cashier = User::factory()->create([
+        $this->cashier = User::factory()->create([
             'role' => UserRole::Cashier,
             'company' => 'sqlite',
             'branch_id' => $branch->id,
@@ -291,8 +312,8 @@ class AtmWithdrawalTest extends TestCase
         ]);
         $this->actingAs($this->manager);
 
-        $bankId = \App\Models\LocalBank::query()->create(['name' => 'مصرف', 'is_active' => true])->id;
-        $bankBranchId = \App\Models\LocalBankBranch::query()->create([
+        $bankId = LocalBank::query()->create(['name' => 'مصرف', 'is_active' => true])->id;
+        $bankBranchId = LocalBankBranch::query()->create([
             'local_bank_id' => $bankId,
             'name' => 'فرع المصرف',
             'is_active' => true,
@@ -312,7 +333,7 @@ class AtmWithdrawalTest extends TestCase
 
         $this->cashierVault = CashierVault::query()->create([
             'branch_id' => $branch->id,
-            'user_id' => $cashier->id,
+            'user_id' => $this->cashier->id,
             'name' => 'خزينة الصراف',
             'is_active' => true,
         ]);
@@ -356,9 +377,10 @@ class AtmWithdrawalTest extends TestCase
         $this->assertEqualsWithDelta(30, (float) $withdrawal->bank_fee_usd, 0.001);
         $this->assertEqualsWithDelta(930, (float) $withdrawal->net_payable_usd, 0.001);
         $this->assertEqualsWithDelta(40, (float) $withdrawal->profit_usd, 0.001);
-        $this->assertEqualsWithDelta(0, (float) $withdrawal->payable_remaining_usd, 0.001);
-        $this->assertSame(AtmWithdrawalStatus::Settled, $withdrawal->status);
-        $this->assertFalse($withdrawal->settlesByCash());
+        $this->assertEqualsWithDelta(930, (float) $withdrawal->payable_remaining_usd, 0.001);
+        $this->assertSame(AtmWithdrawalStatus::Open, $withdrawal->status);
+        $this->assertTrue($withdrawal->settlesByCash());
+        $this->assertEqualsWithDelta(930, (float) $machine->fresh()->current_balance, 0.001);
         $this->assertEqualsWithDelta(970, (float) AtmBankAccountBalance::query()
             ->where('atm_bank_account_id', $this->account->id)
             ->where('currency_id', $this->usd->id)
@@ -401,6 +423,7 @@ class AtmWithdrawalTest extends TestCase
         $this->assertEqualsWithDelta(930, (float) $withdrawal->net_payable_usd, 0.001);
         $this->assertSame('مكتب دبي', $withdrawal->assigneeLabel());
         $this->assertFalse($withdrawal->settlesByCash());
+        $this->assertEqualsWithDelta(0, (float) $machine->fresh()->current_balance, 0.001);
         $this->assertEqualsWithDelta(
             930,
             (float) ExternalOfficeBalance::query()
@@ -427,7 +450,7 @@ class AtmWithdrawalTest extends TestCase
         $this->assertSame(2, (int) $second->day_number);
         $this->assertSame('سحبة رقم 2', $second->label());
         $this->assertSame(AtmAssigneeType::Branch, $second->assignee_type);
-        $this->assertSame(AtmWithdrawalStatus::Settled, $second->status);
+        $this->assertSame(AtmWithdrawalStatus::Open, $second->status);
         $this->assertStringContainsString('فرعنا', $second->assigneeLabel());
 
         try {
@@ -441,7 +464,7 @@ class AtmWithdrawalTest extends TestCase
         }
     }
 
-    public function test_branch_withdrawal_stays_in_the_bank_without_cash_delivery(): void
+    public function test_branch_cash_payment_debits_the_cashier_and_may_overdraw_the_machine_balance(): void
     {
         $branch = Branch::query()->firstOrFail();
         $machine = AtmMachine::query()->create([
@@ -461,24 +484,177 @@ class AtmWithdrawalTest extends TestCase
             'branch_id' => $branch->id,
         ], $this->manager);
 
-        $this->assertSame(AtmWithdrawalStatus::Settled, $withdrawal->status);
-        $this->assertEqualsWithDelta(0, (float) $withdrawal->payable_remaining_usd, 0.001);
-        $this->assertStringContainsString('فرعنا', $withdrawal->assigneeLabel());
-        $this->assertFalse($withdrawal->settlesByCash());
-        $this->assertEqualsWithDelta(970, (float) AtmBankAccountBalance::query()
+        $this->assertSame(AtmWithdrawalStatus::Open, $withdrawal->status);
+        $this->assertEqualsWithDelta(930, (float) $withdrawal->payable_remaining_usd, 0.001);
+        $this->assertTrue($withdrawal->settlesByCash());
+        $this->assertEqualsWithDelta(930, (float) AtmWithdrawalService::machineBalance($machine->fresh()), 0.001);
+
+        $this->actingAs($this->cashier);
+        $paid = AtmWithdrawalService::payCashFromMachine([
+            'atm_machine_id' => $machine->id,
+            'amount_usd' => 400,
+        ], $this->cashier);
+
+        $this->assertCount(1, $paid);
+        $this->assertEqualsWithDelta(400, (float) $paid[0]->amount_usd, 0.001);
+        $this->assertEqualsWithDelta(1600, (float) CashierVaultBalance::query()
+            ->where('cashier_vault_id', $this->cashierVault->id)
+            ->where('currency_id', $this->usd->id)
+            ->value('current_balance'), 0.001);
+        $this->assertEqualsWithDelta(530, (float) $withdrawal->fresh()->payable_remaining_usd, 0.001);
+        $this->assertEqualsWithDelta(530, (float) $machine->fresh()->current_balance, 0.001);
+        $this->assertSame(AtmWithdrawalStatus::Partial, $withdrawal->fresh()->status);
+
+        $over = AtmWithdrawalService::payCashFromMachine([
+            'atm_machine_id' => $machine->id,
+            'amount_usd' => 700,
+        ], $this->cashier);
+
+        $this->assertCount(1, $over);
+        $this->assertEqualsWithDelta(-170, (float) $withdrawal->fresh()->payable_remaining_usd, 0.001);
+        $this->assertEqualsWithDelta(-170, (float) AtmWithdrawalService::machineBalance($machine->fresh()), 0.001);
+        $this->assertEqualsWithDelta(900, (float) CashierVaultBalance::query()
+            ->where('cashier_vault_id', $this->cashierVault->id)
+            ->where('currency_id', $this->usd->id)
+            ->value('current_balance'), 0.001);
+
+        try {
+            AtmWithdrawalService::payCashFromMachine([
+                'atm_machine_id' => $machine->id,
+                'amount_usd' => 5000,
+            ], $this->cashier);
+            $this->fail('خزينة الصراف لا تُسالَب.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('amount_usd', $exception->errors());
+            $this->assertStringContainsString('خزينة الصراف', (string) $exception->errors()['amount_usd'][0]);
+        }
+    }
+
+    public function test_external_office_transfer_uses_machine_account_with_overdraft(): void
+    {
+        $branch = Branch::query()->firstOrFail();
+        $external = AtmExternalAccount::query()->create([
+            'name' => 'حساب ماكينة خارجي',
+            'is_active' => true,
+        ]);
+        AtmExternalAccountBalance::query()
+            ->where('atm_external_account_id', $external->id)
+            ->where('currency_id', $this->usd->id)
+            ->update(['current_balance' => 200]);
+
+        $machine = AtmMachine::query()->create([
+            'name' => 'ماكينة تحويل',
+            'atm_bank_account_id' => $this->account->id,
+            'atm_external_account_id' => $external->id,
+            'branch_id' => $branch->id,
+            'bank_fee_rate' => 3,
+            'is_active' => true,
+        ]);
+
+        AtmWithdrawalService::postWithdrawal([
+            'atm_machine_id' => $machine->id,
+            'lyd_amount' => 5000,
+            'rate' => 5,
+            'our_fee_rate' => 7,
+        ], $this->manager);
+
+        $this->assertEqualsWithDelta(930, (float) $machine->fresh()->current_balance, 0.001);
+
+        $office = ExternalOffice::query()->create(['name' => 'مكتب دبي', 'is_active' => true]);
+        $officeBalance = ExternalOfficeBalance::query()->create([
+            'external_office_id' => $office->id,
+            'currency_id' => $this->usd->id,
+            'opening_balance' => 0,
+            'balance' => 0,
+        ]);
+        ExternalOfficeBalance::query()->whereKey($officeBalance->id)->update(['balance' => 100]);
+
+        $this->actingAs($this->cashier);
+        $settlements = AtmWithdrawalService::transferFromExternalToOffice([
+            'atm_machine_id' => $machine->id,
+            'external_office_id' => $office->id,
+            'amount_usd' => 400,
+        ], $this->cashier);
+
+        $this->assertCount(1, $settlements);
+        $this->assertEqualsWithDelta(400, (float) $settlements[0]->amount_usd, 0.001);
+        $this->assertSame((int) $external->id, (int) $settlements[0]->atm_external_account_id);
+        $this->assertEqualsWithDelta(-200, (float) AtmExternalAccountBalance::query()
+            ->where('atm_external_account_id', $external->id)
+            ->where('currency_id', $this->usd->id)
+            ->value('current_balance'), 0.001);
+        $this->assertEqualsWithDelta(530, (float) $machine->fresh()->current_balance, 0.001);
+        $this->assertEqualsWithDelta(-300, (float) ExternalOfficeBalance::query()
+            ->where('external_office_id', $office->id)
+            ->where('currency_id', $this->usd->id)
+            ->value('balance'), 0.001);
+
+        // مكشوف الحساب الخارجي ورصيد الماكينة مسموحان؛ لا يُرفض التحويل.
+        $more = AtmWithdrawalService::transferFromExternalToOffice([
+            'atm_machine_id' => $machine->id,
+            'external_office_id' => $office->id,
+            'amount_usd' => 500,
+        ], $this->cashier);
+
+        $this->assertCount(1, $more);
+        $this->assertEqualsWithDelta(30, (float) $machine->fresh()->current_balance, 0.001);
+        $this->assertEqualsWithDelta(-700, (float) AtmExternalAccountBalance::query()
+            ->where('atm_external_account_id', $external->id)
+            ->where('currency_id', $this->usd->id)
+            ->value('current_balance'), 0.001);
+    }
+
+    public function test_funding_moves_from_atm_bank_to_machine_external_account(): void
+    {
+        $branch = Branch::query()->firstOrFail();
+        $external = AtmExternalAccount::query()->create([
+            'name' => 'حساب تغذية',
+            'is_active' => true,
+        ]);
+        $machine = AtmMachine::query()->create([
+            'name' => 'ماكينة تغذية',
+            'atm_bank_account_id' => $this->account->id,
+            'atm_external_account_id' => $external->id,
+            'branch_id' => $branch->id,
+            'bank_fee_rate' => 3,
+            'is_active' => true,
+        ]);
+
+        AtmBankAccountBalance::query()
+            ->where('atm_bank_account_id', $this->account->id)
+            ->where('currency_id', $this->usd->id)
+            ->update(['current_balance' => 1000]);
+
+        $machineBalanceBefore = (float) $machine->fresh()->current_balance;
+
+        $this->actingAs($this->manager);
+        $funding = AtmWithdrawalService::fundExternalAccount([
+            'atm_machine_id' => $machine->id,
+            'currency_id' => $this->usd->id,
+            'amount' => 250,
+        ], $this->manager);
+
+        $this->assertInstanceOf(AtmExternalFunding::class, $funding);
+        $this->assertEqualsWithDelta(750, (float) AtmBankAccountBalance::query()
             ->where('atm_bank_account_id', $this->account->id)
             ->where('currency_id', $this->usd->id)
             ->value('current_balance'), 0.001);
-        $this->assertNotNull($withdrawal->bankFee);
+        $this->assertEqualsWithDelta(250, (float) AtmExternalAccountBalance::query()
+            ->where('atm_external_account_id', $external->id)
+            ->where('currency_id', $this->usd->id)
+            ->value('current_balance'), 0.001);
+        $this->assertEqualsWithDelta($machineBalanceBefore, (float) $machine->fresh()->current_balance, 0.001);
 
         try {
-            AtmWithdrawalService::deliverCash($withdrawal, [
-                'cashier_vault_id' => $this->cashierVault->id,
-                'amount_usd' => 100,
+            AtmWithdrawalService::fundExternalAccount([
+                'atm_machine_id' => $machine->id,
+                'currency_id' => $this->usd->id,
+                'amount' => 5000,
             ], $this->manager);
-            $this->fail('تسليم الكاش يجب أن يُرفض لسحب الفرع.');
+            $this->fail('حساب الماكينات لا يُسالَب عند التغذية.');
         } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('amount_usd', $exception->errors());
+            $this->assertArrayHasKey('amount', $exception->errors());
+            $this->assertStringContainsString('حساب الماكينات', (string) $exception->errors()['amount'][0]);
         }
     }
 
@@ -486,7 +662,6 @@ class AtmWithdrawalTest extends TestCase
     {
         $home = Branch::query()->firstOrFail();
         $other = Branch::query()->create(['name' => 'فرع آخر', 'is_active' => true]);
-        $cashier = User::query()->where('role', UserRole::Cashier)->firstOrFail();
         $generalManager = User::withoutEvents(fn (): User => User::factory()->create([
             'role' => UserRole::SupperAdmin,
             'company' => 'sqlite',
@@ -511,7 +686,7 @@ class AtmWithdrawalTest extends TestCase
                 'lyd_amount' => 1000,
                 'rate' => 5,
                 'our_fee_rate' => 7,
-            ], $cashier);
+            ], $this->cashier);
             $this->fail('الصراف لا يستخدم ماكينة خارج فرعه.');
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('atm_machine_id', $exception->errors());
@@ -533,7 +708,7 @@ class AtmWithdrawalTest extends TestCase
             AtmMachine::query()->accessibleTo($this->manager)->whereKey($foreignMachine->id)->doesntExist()
         );
         $this->assertTrue(
-            AtmMachine::query()->accessibleTo($cashier)->whereKey($foreignMachine->id)->doesntExist()
+            AtmMachine::query()->accessibleTo($this->cashier)->whereKey($foreignMachine->id)->doesntExist()
         );
 
         $this->actingAs($this->manager);
@@ -548,13 +723,16 @@ class AtmWithdrawalTest extends TestCase
 
         $this->assertSame((int) $home->id, (int) $homeMachine->branch_id);
         $this->assertTrue(
-            AtmMachine::query()->accessibleTo($cashier)->whereKey($homeMachine->id)->exists()
+            AtmMachine::query()->accessibleTo($this->cashier)->whereKey($homeMachine->id)->exists()
         );
+        $this->assertArrayHasKey($homeMachine->id, AtmMachine::optionsFor($this->cashier));
+        $this->assertArrayNotHasKey($foreignMachine->id, AtmMachine::optionsFor($this->cashier));
 
         $this->actingAs($generalManager);
         $foreignMachine->branch_id = $home->id;
         $foreignMachine->save();
         $this->assertSame((int) $home->id, (int) $foreignMachine->fresh()->branch_id);
+        $this->assertArrayHasKey($foreignMachine->id, AtmMachine::optionsFor($this->cashier));
 
         $this->actingAs($this->manager);
 

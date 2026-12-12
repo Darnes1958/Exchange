@@ -6,7 +6,6 @@ use App\Enums\AtmAssigneeType;
 use App\Enums\AtmWithdrawalStatus;
 use App\Enums\UserRole;
 use App\Filament\Concerns\CashiersOnly;
-use App\Filament\Concerns\CashierTopLevelNavigation;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\AtmWithdrawals\Pages\CreateAtmWithdrawal;
 use App\Filament\Resources\AtmWithdrawals\Pages\ListAtmWithdrawals;
@@ -42,7 +41,6 @@ use Illuminate\Validation\ValidationException;
 class AtmWithdrawalResource extends Resource
 {
     use CashiersOnly;
-    use CashierTopLevelNavigation;
 
     protected static ?string $model = AtmWithdrawal::class;
 
@@ -54,11 +52,9 @@ class AtmWithdrawalResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-banknotes';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'المصارف';
+    protected static string|\UnitEnum|null $navigationGroup = 'ماكينات سحب عملة';
 
-    protected static ?int $navigationSort = 10;
-
-    protected static ?int $cashierNavigationSort = 6;
+    protected static ?int $navigationSort = 5;
 
     public static function canCreate(): bool
     {
@@ -103,19 +99,14 @@ class AtmWithdrawalResource extends Resource
                 ->options(function (): array {
                     $user = Auth::user();
 
-                    return AtmMachine::query()
-                        ->accessibleTo($user instanceof User ? $user : null)
-                        ->where('is_active', true)
-                        ->orderBy('name')
-                        ->pluck('name', 'id')
-                        ->all();
+                    return AtmMachine::optionsFor($user instanceof User ? $user : null);
                 })
                 ->searchable()
                 ->required()
                 ->live()
                 ->afterStateUpdated(fn (mixed $state, Set $set) => static::applyMachineAssignee($state, $set))
                 ->native(false)
-                ->helperText('تظهر ماكينات فرعك فقط.'),
+                ->helperText('تظهر فقط ماكينات الفرع الذي يتبعه المستخدم.'),
             DatePicker::make('withdrawal_date')
                 ->label('تاريخ السحب')
                 ->default(now())
@@ -145,7 +136,11 @@ class AtmWithdrawalResource extends Resource
             Placeholder::make('bank_fee_rate_display')
                 ->label('عمولة المصرف %')
                 ->content(function (Get $get): string {
-                    $machine = AtmMachine::query()->find($get('atm_machine_id'));
+                    $user = Auth::user();
+                    $machine = AtmMachine::findAccessible(
+                        $user instanceof User ? $user : null,
+                        $get('atm_machine_id'),
+                    );
 
                     return $machine ? Numbers::format((float) $machine->bank_fee_rate, 3) : '—';
                 }),
@@ -158,8 +153,12 @@ class AtmWithdrawalResource extends Resource
             Select::make('assignee_type')
                 ->label('المستفيد')
                 ->options(function (Get $get): array {
+                    $user = Auth::user();
                     $machine = filled($get('atm_machine_id'))
-                        ? AtmMachine::query()->find($get('atm_machine_id'))
+                        ? AtmMachine::findAccessible(
+                            $user instanceof User ? $user : null,
+                            $get('atm_machine_id'),
+                        )
                         : null;
 
                     return AtmAssigneeType::optionsForMachine(
@@ -172,7 +171,7 @@ class AtmWithdrawalResource extends Resource
                 ->dehydrated()
                 ->helperText(fn (Get $get): string => static::machineForcesOffice($get('atm_machine_id'))
                     ? 'الماكينة مربوطة بمكتب خارجي؛ المستفيد هو هذا المكتب.'
-                    : 'بدون مكتب خارجي يكون المستفيد «فرعنا» فقط، والتخريج لاحقاً بحسب الوجهة.')
+                    : 'بدون مكتب خارجي يكون المستفيد «فرعنا»، والصافي يُضاف لرصيد الماكينة ويُصرَف كاشاً لزبون عام.')
                 ->native(false),
             Select::make('branch_id')
                 ->label('الفرع')
@@ -220,6 +219,7 @@ class AtmWithdrawalResource extends Resource
                 static::amountColumn('our_fee_usd', 'عمولتنا', 3),
                 static::amountColumn('bank_fee_usd', 'عمولة المصرف', 3),
                 static::amountColumn('net_payable_usd', 'صافي السحب', 3),
+                static::amountColumn('payable_remaining_usd', 'المتبقي', 3),
                 TextColumn::make('assignee')
                     ->label('المستفيد')
                     ->state(fn (AtmWithdrawal $record): string => $record->assigneeLabel())
@@ -313,7 +313,11 @@ class AtmWithdrawalResource extends Resource
         $lyd = $get('lyd_amount');
         $rate = $get('rate');
         $ourFee = $get('our_fee_rate');
-        $machine = AtmMachine::query()->find($get('atm_machine_id'));
+        $user = Auth::user();
+        $machine = AtmMachine::findAccessible(
+            $user instanceof User ? $user : null,
+            $get('atm_machine_id'),
+        );
 
         if (blank($lyd) || blank($rate) || (float) $rate <= 0) {
             return null;
@@ -328,14 +332,16 @@ class AtmWithdrawalResource extends Resource
             return false;
         }
 
-        $machine = AtmMachine::query()->find($machineId);
+        $user = Auth::user();
+        $machine = AtmMachine::findAccessible($user instanceof User ? $user : null, $machineId);
 
         return $machine instanceof AtmMachine && $machine->forcesExternalOffice();
     }
 
     private static function applyMachineAssignee(mixed $machineId, Set $set): void
     {
-        $machine = AtmMachine::query()->find($machineId);
+        $user = Auth::user();
+        $machine = AtmMachine::findAccessible($user instanceof User ? $user : null, $machineId);
 
         if (! $machine instanceof AtmMachine) {
             $set('assignee_type', AtmAssigneeType::Branch->value);

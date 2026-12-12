@@ -5,7 +5,7 @@ namespace App\Filament\Resources\VisaCards;
 use App\Enums\UserRole;
 use App\Enums\VisaCardSettlement;
 use App\Enums\VisaCardStage;
-use App\Filament\Concerns\CashierTopLevelNavigation;
+use App\Filament\Concerns\ShowsInCashierVisaGroup;
 use App\Filament\Forms\LocalBankAccountSelect;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\VisaCards\Pages\CreateVisaCard;
@@ -24,10 +24,12 @@ use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,7 +39,7 @@ use Illuminate\Validation\ValidationException;
 
 class VisaCardResource extends Resource
 {
-    use CashierTopLevelNavigation;
+    use ShowsInCashierVisaGroup;
 
     protected static ?string $model = VisaCard::class;
 
@@ -49,9 +51,9 @@ class VisaCardResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-credit-card';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'التقارير';
+    protected static string|\UnitEnum|null $navigationGroup = 'الفيزا';
 
-    protected static ?int $navigationSort = 4;
+    protected static ?int $navigationSort = 1;
 
     protected static ?int $cashierNavigationSort = 4;
 
@@ -109,6 +111,19 @@ class VisaCardResource extends Resource
                     ->formatStateUsing(fn (mixed $state, VisaCard $record): string => $record->maskedNumber()),
                 TextColumn::make('holder_name')->label('صاحب البطاقة')->searchable(),
                 TextColumn::make('supplier.name')->label('المورد')->searchable(),
+                TextColumn::make('delivered_at')
+                    ->label('التسليم')
+                    ->formatStateUsing(fn (mixed $state, VisaCard $record): string => match ($record->handoverStatus()) {
+                        'returned' => 'مرجعة '.$record->returned_at?->format('Y-m-d'),
+                        'delivered' => (string) $record->delivered_at?->format('Y-m-d'),
+                        default => 'لم تسلم',
+                    })
+                    ->color(fn (VisaCard $record): string => match ($record->handoverStatus()) {
+                        'returned' => 'danger',
+                        'delivered' => 'success',
+                        default => 'warning',
+                    })
+                    ->sortable(),
                 TextColumn::make('stage')
                     ->label('المرحلة')
                     ->formatStateUsing(fn (VisaCardStage|string|null $state): string => $state instanceof VisaCardStage
@@ -122,12 +137,31 @@ class VisaCardResource extends Resource
                             || $state === VisaCardStage::Loaded->value || $state === VisaCardStage::Deposited->value => 'warning',
                         default => 'gray',
                     }),
-                TextColumn::make('usd_balance')->label('رصيد $')->numeric(decimalPlaces: 3),
+                TextColumn::make('usd_balance')
+                    ->label('رصيد $')
+                    ->numeric(decimalPlaces: 3)
+                    ->summarize(
+                        Sum::make()
+                            ->hiddenLabel()
+                            ->numeric(decimalPlaces: 3)
+                            ->query(fn ($query) => $query->where('stage', '!=', VisaCardStage::Cancelled->value)),
+                    ),
                 TextColumn::make('total_cost')
                     ->label('التكلفة')
                     ->numeric(decimalPlaces: 3)
                     ->visible(fn (): bool => ! CashierScreen::isCashier()),
                 TextColumn::make('purchase_price')->label('الشراء')->numeric(decimalPlaces: 3),
+                TextColumn::make('paid_amount')
+                    ->label('المدفوع')
+                    ->numeric(decimalPlaces: 3)
+                    ->placeholder(fn (VisaCard $record): string => number_format((float) $record->purchase_price, 3, '.', ',')),
+                TextColumn::make('purchase_settlement')
+                    ->label('الدفع')
+                    ->formatStateUsing(fn (VisaCardSettlement|string|null $state): string => match (true) {
+                        $state === VisaCardSettlement::Bank || $state === VisaCardSettlement::Bank->value => 'صك',
+                        $state === VisaCardSettlement::Cash || $state === VisaCardSettlement::Cash->value => 'نقدي',
+                        default => 'نقدي',
+                    }),
                 TextColumn::make('profit')
                     ->label('الربح')
                     ->numeric(decimalPlaces: 3)
@@ -136,6 +170,8 @@ class VisaCardResource extends Resource
             ->defaultSort('id', 'desc')
             ->recordActions([
                 ViewAction::make(),
+                static::deliveryAction(),
+                static::lostFeeAction(),
                 static::cancelAction(),
                 static::matchAction(),
                 static::reserveAction(),
@@ -161,6 +197,91 @@ class VisaCardResource extends Resource
         ];
     }
 
+    public static function deliveryAction(): Action
+    {
+        return Action::make('setDelivery')
+            ->label(fn (VisaCard $record): string => match ($record->handoverStatus()) {
+                'returned' => 'تعديل الإرجاع/التسليم',
+                'delivered' => 'تعديل التسليم',
+                default => 'تسليم البطاقة',
+            })
+            ->icon('heroicon-o-hand-raised')
+            ->color(fn (VisaCard $record): string => match ($record->handoverStatus()) {
+                'returned' => 'danger',
+                'delivered' => 'gray',
+                default => 'success',
+            })
+            ->visible(fn (VisaCard $record): bool => $record->stage !== VisaCardStage::Cancelled)
+            ->fillForm(fn (VisaCard $record): array => [
+                'handover_status' => $record->handoverStatus(),
+                'handover_at' => $record->handoverDate(),
+            ])
+            ->schema([
+                Radio::make('handover_status')
+                    ->label('حالة التسليم')
+                    ->options([
+                        'pending' => 'لم تسلم',
+                        'delivered' => 'مسلمة',
+                        'returned' => 'مرجعة',
+                    ])
+                    ->inline()
+                    ->live()
+                    ->required()
+                    ->helperText('المرجعة توقف كل العمليات على البطاقة وتُعدّ مسلّمة بتاريخها.'),
+                DatePicker::make('handover_at')
+                    ->label('التاريخ')
+                    ->native(false)
+                    ->default(now())
+                    ->required(fn (Get $get): bool => in_array($get('handover_status'), ['delivered', 'returned'], true))
+                    ->visible(fn (Get $get): bool => in_array($get('handover_status'), ['delivered', 'returned'], true)),
+            ])
+            ->action(function (VisaCard $record, array $data): void {
+                $status = (string) ($data['handover_status'] ?? 'pending');
+                $date = $data['handover_at'] ?? null;
+
+                if ($status === 'returned') {
+                    $record->returned_at = $date;
+                    $record->delivered_at = $record->delivered_at ?? $date;
+                } elseif ($status === 'delivered') {
+                    $record->delivered_at = $date;
+                    $record->returned_at = null;
+                } else {
+                    $record->delivered_at = null;
+                    $record->returned_at = null;
+                }
+
+                $record->save();
+
+                Notification::make()
+                    ->title($record->deliveryStatusLabel())
+                    ->success()
+                    ->send();
+            });
+    }
+
+    public static function lostFeeAction(): Action
+    {
+        return Action::make('lostFee')
+            ->label('بدل فاقد')
+            ->icon('heroicon-o-document-minus')
+            ->color('danger')
+            ->visible(fn (VisaCard $record): bool => static::canOperate() && $record->canChargeLostFee())
+            ->schema([
+                ...static::expenseFields(true),
+                Textarea::make('notes')
+                    ->label('ملاحظات')
+                    ->rows(2),
+            ])
+            ->modalHeading('تسجيل بدل فاقد')
+            ->modalDescription('رسوم مستقلة عن تسلسل المراحل؛ تُخصم من عهدة الصراف وتُضاف لتكلفة البطاقة دون تغيير مرحلتها.')
+            ->action(function (VisaCard $record, array $data): void {
+                static::run(
+                    fn () => VisaCardService::chargeLostFee($record, $data, Auth::user() instanceof User ? Auth::user() : null),
+                    'سُجّل بدل الفاقد',
+                );
+            });
+    }
+
     public static function cancelAction(): Action
     {
         return Action::make('cancelPurchase')
@@ -170,7 +291,7 @@ class VisaCardResource extends Resource
             ->modalHeading('إلغاء شراء البطاقة')
             ->modalDescription('يُعاد مبلغ الشراء إلى عهدة الصراف ويُحفظ رقم حركة الإلغاء. الإلغاء متاح قبل أي حركة لاحقة.')
             ->visible(fn (VisaCard $record): bool => static::canOperate()
-                && $record->stage !== VisaCardStage::Cancelled
+                && ! $record->blocksOperations()
                 && $record->events()->count() === 1)
             ->action(function (VisaCard $record): void {
                 static::run(fn () => VisaCardService::cancel($record, Auth::user() instanceof User ? Auth::user() : null), 'أُلغيت البطاقة');

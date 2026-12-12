@@ -2,12 +2,13 @@
 
 namespace App\Filament\Resources\VisaSuppliers;
 
-use App\Filament\Concerns\ShowsInCashierDataLists;
+use App\Filament\Concerns\ShowsInCashierVisaGroup;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\VisaSuppliers\Pages\CreateVisaSupplier;
 use App\Filament\Resources\VisaSuppliers\Pages\EditVisaSupplier;
 use App\Filament\Resources\VisaSuppliers\Pages\ListVisaSuppliers;
 use App\Models\VisaSupplier;
+use App\Services\VisaSupplierBalanceLedger;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Textarea;
@@ -20,7 +21,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class VisaSupplierResource extends Resource
 {
-    use ShowsInCashierDataLists;
+    use ShowsInCashierVisaGroup;
 
     protected static ?string $model = VisaSupplier::class;
 
@@ -32,11 +33,11 @@ class VisaSupplierResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-user-group';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'البطاقات';
+    protected static string|\UnitEnum|null $navigationGroup = 'الفيزا';
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 3;
 
-    protected static ?int $cashierNavigationSort = 22;
+    protected static ?int $cashierNavigationSort = 6;
 
     public static function canEdit(Model $record): bool
     {
@@ -86,6 +87,12 @@ class VisaSupplierResource extends Resource
                 TextColumn::make('name')->label('الاسم')->searchable(),
                 TextColumn::make('phone')->label('الهاتف')->searchable(),
                 IconColumn::make('is_general')->label('عام')->boolean(),
+                TextColumn::make('balance')
+                    ->label('الرصيد')
+                    ->state(fn (VisaSupplier $record): string => $record->is_general
+                        ? '—'
+                        : number_format((float) VisaSupplierBalanceLedger::currentLyd((int) $record->id), 3, '.', ','))
+                    ->alignEnd(),
                 TextColumn::make('cards_count')->counts('cards')->label('البطاقات'),
             ])
             ->defaultSort('id')

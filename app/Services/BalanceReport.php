@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AtmBankAccountBalance;
+use App\Models\AtmMachine;
 use App\Models\BankAccountBalance;
 use App\Models\Currency;
 use App\Models\CustomerBalance;
@@ -26,6 +27,7 @@ class BalanceReport
             self::customers($costs),
             self::bankAccounts($costs),
             self::atmBankAccounts($costs),
+            self::atmMachines($costs),
             self::externalAccounts($costs),
             self::transferOffices($costs),
             self::externalOffices($costs),
@@ -194,6 +196,37 @@ class BalanceReport
             ->all();
 
         return self::section('حسابات مصرفية (ماكينات)', self::sort($rows));
+    }
+
+    /**
+     * @param  array<int, float>  $costs
+     */
+    private static function atmMachines(array $costs): ?array
+    {
+        if (! self::hasTable('atm_machines') || ! self::hasAtmMachineBalanceColumn()) {
+            return null;
+        }
+
+        $usd = Currency::query()->where('code', 'USD')->first();
+
+        $rows = AtmMachine::query()
+            ->orderBy('name')
+            ->get()
+            ->map(fn (AtmMachine $machine): array => self::row(
+                $machine->name,
+                $usd,
+                0,
+                $machine->current_balance,
+                null,
+                $costs,
+            ))
+            ->all();
+
+        return self::section(
+            'ماكينات السحب',
+            self::sort($rows),
+            'رصيد الماكينة بالدولار = صافي السحوبات بعد العمولات ناقص ما صُرف كاشاً.',
+        );
     }
 
     /**
@@ -383,5 +416,17 @@ class BalanceReport
         }
 
         return Schema::hasTable($table);
+    }
+
+    private static function hasAtmMachineBalanceColumn(): bool
+    {
+        $connection = (new AtmMachine)->getConnectionName();
+        $table = (new AtmMachine)->getTable();
+
+        if (is_string($connection) && $connection !== '') {
+            return Schema::connection($connection)->hasColumn($table, 'current_balance');
+        }
+
+        return Schema::hasColumn($table, 'current_balance');
     }
 }

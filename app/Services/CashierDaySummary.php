@@ -23,6 +23,7 @@ use App\Models\ExternalTransfer;
 use App\Models\InternalTransfer;
 use App\Models\User;
 use App\Models\VisaCardEvent;
+use App\Models\VisaSupplierVoucher;
 use App\Models\Voucher;
 use App\Models\WorkDay;
 use App\Support\Numbers;
@@ -281,6 +282,37 @@ class CashierDaySummary
                 }
 
                 $add($outbound, $lydId, $event->lyd_amount);
+            }
+        }
+
+        if ($schema->hasTable('visa_supplier_vouchers') && $schema->hasTable('daily_movements')) {
+            $ids = DailyMovement::query()
+                ->where('work_day_id', $day->id)
+                ->where('cashier_vault_id', $vault->id)
+                ->where('movable_type', (new VisaSupplierVoucher)->getMorphClass())
+                ->whereIn('kind', [
+                    DailyMovementKind::VisaSupplierReceipt->value,
+                    DailyMovementKind::VisaSupplierPayment->value,
+                ])
+                ->pluck('movable_id');
+
+            foreach (VisaSupplierVoucher::query()->whereIn('id', $ids)->get() as $voucher) {
+                if ($voucher->isLinkedToCard() || $voucher->isCancelled()) {
+                    continue;
+                }
+
+                $cash = ! $voucher->settlement instanceof VisaCardSettlement
+                    || $voucher->settlement === VisaCardSettlement::Cash;
+
+                if (! $cash) {
+                    continue;
+                }
+
+                if ($voucher->type === VoucherType::Receipt) {
+                    $add($inbound, $lydId, $voucher->amount);
+                } else {
+                    $add($outbound, $lydId, $voucher->amount);
+                }
             }
         }
 

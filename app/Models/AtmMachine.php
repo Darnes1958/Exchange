@@ -14,11 +14,13 @@ class AtmMachine extends CompanyModel
     protected $attributes = [
         'is_active' => true,
         'bank_fee_rate' => 0,
+        'current_balance' => 0,
     ];
 
     protected $fillable = [
         'name',
         'atm_bank_account_id',
+        'atm_external_account_id',
         'branch_id',
         'external_office_id',
         'bank_fee_rate',
@@ -35,6 +37,29 @@ class AtmMachine extends CompanyModel
                 throw ValidationException::withMessages([
                     'atm_bank_account_id' => 'اختر حساب الماكينات المصرفي.',
                 ]);
+            }
+
+            if (filled($machine->atm_external_account_id)) {
+                $external = AtmExternalAccount::query()->find($machine->atm_external_account_id);
+
+                if (! $external instanceof AtmExternalAccount || ! $external->is_active) {
+                    throw ValidationException::withMessages([
+                        'atm_external_account_id' => 'اختر حساباً خارجياً نشطاً خاصاً بالماكينات.',
+                    ]);
+                }
+
+                $taken = static::query()
+                    ->where('atm_external_account_id', $machine->atm_external_account_id)
+                    ->when($machine->exists, fn (Builder $query) => $query->whereKeyNot($machine->getKey()))
+                    ->exists();
+
+                if ($taken) {
+                    throw ValidationException::withMessages([
+                        'atm_external_account_id' => 'هذا الحساب الخارجي مرتبط بماكينة أخرى.',
+                    ]);
+                }
+            } else {
+                $machine->atm_external_account_id = null;
             }
 
             $actor = Auth::user();
@@ -104,6 +129,9 @@ class AtmMachine extends CompanyModel
         });
     }
 
+    /**
+     * الماكينة تتبع فرعاً: الصراف والمدير يريان ماكينات فرعهما فقط.
+     */
     public function scopeAccessibleTo(Builder $query, ?User $user): Builder
     {
         if (! $user instanceof User) {
@@ -123,10 +151,42 @@ class AtmMachine extends CompanyModel
         return $query->where('branch_id', $branchId);
     }
 
+    /**
+     * خيارات اختيار الماكينة حسب فرع المستخدم.
+     *
+     * @return array<int|string, string>
+     */
+    public static function optionsFor(?User $user, bool $activeOnly = true, bool $branchCashOnly = false): array
+    {
+        return static::query()
+            ->accessibleTo($user)
+            ->when($activeOnly, fn (Builder $query): Builder => $query->where('is_active', true))
+            ->when($branchCashOnly, fn (Builder $query): Builder => $query->whereNull('external_office_id'))
+            ->orderBy('name')
+            ->pluck('name', 'id')
+            ->all();
+    }
+
+    public static function findAccessible(?User $user, mixed $id): ?self
+    {
+        if (blank($id)) {
+            return null;
+        }
+
+        $machine = static::query()
+            ->accessibleTo($user)
+            ->whereKey($id)
+            ->first();
+
+        return $machine instanceof self ? $machine : null;
+    }
+
     protected function casts(): array
     {
         return [
+            'branch_id' => 'integer',
             'bank_fee_rate' => 'decimal:3',
+            'current_balance' => 'decimal:3',
             'is_active' => 'boolean',
         ];
     }
@@ -139,6 +199,11 @@ class AtmMachine extends CompanyModel
     public function bankAccount(): BelongsTo
     {
         return $this->belongsTo(AtmBankAccount::class, 'atm_bank_account_id');
+    }
+
+    public function externalAccount(): BelongsTo
+    {
+        return $this->belongsTo(AtmExternalAccount::class, 'atm_external_account_id');
     }
 
     public function branch(): BelongsTo

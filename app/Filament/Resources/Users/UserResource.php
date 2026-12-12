@@ -17,6 +17,7 @@ use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -144,14 +145,24 @@ class UserResource extends Resource
                 ->required()
                 ->unique(ignoreRecord: true)
                 ->maxLength(255),
+            Toggle::make('reset_password')
+                ->label('تعيين كلمة سر جديدة')
+                ->helperText('فعّله فقط عند الحاجة لتغيير كلمة السر، حتى لا يستبدلها المتصفح تلقائياً عند الحفظ.')
+                ->dehydrated(false)
+                ->live()
+                ->visible(fn (string $operation): bool => $operation === 'edit' && static::canResetUserPasswords()),
             TextInput::make('password')
                 ->label('كلمة السر')
                 ->password()
                 ->revealable()
                 ->minLength(8)
-                ->visible(fn (string $operation): bool => $operation === 'create' || ($operation === 'edit' && static::canResetUserPasswords()))
-                ->dehydrated(fn (?string $state): bool => filled($state))
-                ->required(fn (string $operation): bool => $operation === 'create'),
+                ->autocomplete('new-password')
+                ->visible(fn (Get $get, string $operation): bool => $operation === 'create'
+                    || ($operation === 'edit' && static::canResetUserPasswords() && (bool) $get('reset_password')))
+                ->dehydrated(fn (?string $state, Get $get, string $operation): bool => filled($state)
+                    && ($operation === 'create' || (bool) $get('reset_password')))
+                ->required(fn (Get $get, string $operation): bool => $operation === 'create'
+                    || ($operation === 'edit' && (bool) $get('reset_password'))),
             Select::make('role')
                 ->label('التصنيف')
                 ->options(function (?User $record): array {

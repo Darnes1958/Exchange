@@ -21,7 +21,7 @@ enum AtmAssigneeType: string
 
     public function settlesByCash(): bool
     {
-        return $this === self::Customer;
+        return $this === self::Branch || $this === self::Customer;
     }
 
     /**

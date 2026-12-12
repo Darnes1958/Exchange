@@ -22,6 +22,7 @@ enum DailyMovementKind: string
     case VisaDeposit = 'visa_deposit';
     case VisaSale = 'visa_sale';
     case VisaWithdrawal = 'visa_withdrawal';
+    case VisaLostFee = 'visa_lost_fee';
     case VisaCancel = 'visa_cancel';
     case VoucherCancel = 'voucher_cancel';
     case ExternalBankDeposit = 'external_bank_deposit';
@@ -31,7 +32,11 @@ enum DailyMovementKind: string
     case AtmWithdrawal = 'atm_withdrawal';
     case AtmCashDelivery = 'atm_cash_delivery';
     case AtmOfficeSettlement = 'atm_office_settlement';
+    case AtmExternalFunding = 'atm_external_funding';
     case AtmBankFee = 'atm_bank_fee';
+    case VisaSupplierPayment = 'visa_supplier_payment';
+    case VisaSupplierReceipt = 'visa_supplier_receipt';
+    case VisaSupplierVoucherCancel = 'visa_supplier_voucher_cancel';
 
     public function label(): string
     {
@@ -54,6 +59,7 @@ enum DailyMovementKind: string
             self::VisaDeposit => 'إيداع فيزا',
             self::VisaSale => 'بيع فيزا',
             self::VisaWithdrawal => 'سحب فيزا',
+            self::VisaLostFee => 'بدل فاقد فيزا',
             self::VisaCancel => 'إلغاء فيزا',
             self::VoucherCancel => 'إلغاء إيصال',
             self::ExternalBankDeposit => 'إيداع حساب خارجي',
@@ -62,8 +68,12 @@ enum DailyMovementKind: string
             self::BankOperation => 'عملية مصرفية',
             self::AtmWithdrawal => 'سحبة',
             self::AtmCashDelivery => 'تسليم سحبة',
-            self::AtmOfficeSettlement => 'تسوية مكتب سحبة',
+            self::AtmOfficeSettlement => 'تحويل لمكتب من حساب ماكينة',
+            self::AtmExternalFunding => 'تغذية حساب ماكينة خارجي',
             self::AtmBankFee => 'عمولة مصرف سحبة',
+            self::VisaSupplierPayment => 'دفع زبون فيزا',
+            self::VisaSupplierReceipt => 'قبض زبون فيزا',
+            self::VisaSupplierVoucherCancel => 'إلغاء إيصال زبون فيزا',
         };
     }
 
@@ -76,6 +86,7 @@ enum DailyMovementKind: string
             VisaCardEventType::Deposit => self::VisaDeposit,
             VisaCardEventType::Sale => self::VisaSale,
             VisaCardEventType::Withdrawal => self::VisaWithdrawal,
+            VisaCardEventType::LostFee => self::VisaLostFee,
             VisaCardEventType::Cancel => self::VisaCancel,
         };
     }

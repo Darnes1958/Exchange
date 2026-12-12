@@ -10,6 +10,7 @@ use App\Filament\Resources\AtmMachines\Pages\EditAtmMachine;
 use App\Filament\Resources\AtmMachines\Pages\ListAtmMachines;
 use App\Filament\Resources\AtmMachines\Pages\ViewAtmMachine;
 use App\Models\AtmBankAccount;
+use App\Models\AtmExternalAccount;
 use App\Models\AtmMachine;
 use App\Models\Branch;
 use App\Models\CompanySetting;
@@ -43,9 +44,9 @@ class AtmMachineResource extends Resource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-cpu-chip';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'المصارف';
+    protected static string|\UnitEnum|null $navigationGroup = 'ماكينات سحب عملة';
 
-    protected static ?int $navigationSort = 9;
+    protected static ?int $navigationSort = 3;
 
     public static function canView(Model $record): bool
     {
@@ -68,7 +69,7 @@ class AtmMachineResource extends Resource
 
         return parent::getEloquentQuery()
             ->accessibleTo($user instanceof User ? $user : null)
-            ->with(['bankAccount.bankBranch.bank', 'branch', 'externalOffice']);
+            ->with(['bankAccount.bankBranch.bank', 'externalAccount', 'branch', 'externalOffice']);
     }
 
     public static function form(Schema $schema): Schema
@@ -91,6 +92,13 @@ class AtmMachineResource extends Resource
                 ->required()
                 ->native(false)
                 ->helperText('حسابات الماكينات فقط، وليست الحسابات الجارية.'),
+            Select::make('atm_external_account_id')
+                ->label('الحساب الخارجي للماكينة')
+                ->options(fn (?AtmMachine $record): array => AtmExternalAccount::optionsAvailableFor($record))
+                ->searchable()
+                ->nullable()
+                ->native(false)
+                ->helperText('حساب خاص بهذه الماكينة (دولار/يورو) للتحويل للمكاتب الخارجية، ويُغذّى من حساب الماكينات المصرفي.'),
             Select::make('branch_id')
                 ->label('الفرع')
                 ->options(fn (): array => Branch::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
@@ -118,6 +126,13 @@ class AtmMachineResource extends Resource
                 ->minValue(0)
                 ->required()
                 ->extraInputAttributes(['data-number-decimals' => '3']),
+            TextInput::make('current_balance')
+                ->label('رصيد الماكينة $')
+                ->disabled()
+                ->dehydrated(false)
+                ->formatStateUsing(fn (mixed $state): string => number_format((float) ($state ?? 0), 3, '.', ','))
+                ->helperText('ناتج صافي السحوبات بعد العمولات ناقص ما صُرف كاشاً، ولا يُعدَّل يدوياً.')
+                ->visibleOn(['edit', 'view']),
             Toggle::make('is_active')
                 ->label('نشطة')
                 ->default(true),
@@ -135,12 +150,19 @@ class AtmMachineResource extends Resource
                 TextColumn::make('bankAccount.account_number')
                     ->label('حساب الماكينات')
                     ->formatStateUsing(fn (AtmMachine $record): string => $record->bankAccount?->label() ?? '—'),
+                TextColumn::make('externalAccount.name')
+                    ->label('الحساب الخارجي')
+                    ->placeholder('—'),
                 TextColumn::make('branch.name')
                     ->label('الفرع')
                     ->visible(fn (): bool => ! CompanySetting::hidesBranchChoice()),
                 TextColumn::make('externalOffice.name')
                     ->label('المكتب الخارجي')
                     ->placeholder('—'),
+                TextColumn::make('current_balance')
+                    ->label('رصيد الماكينة $')
+                    ->numeric(decimalPlaces: 3)
+                    ->alignEnd(),
                 TextColumn::make('bank_fee_rate')->label('عمولة المصرف %'),
                 IconColumn::make('is_active')->label('نشطة')->boolean(),
             ])
