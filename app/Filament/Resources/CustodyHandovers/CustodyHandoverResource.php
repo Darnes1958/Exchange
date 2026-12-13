@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\CustodyHandovers;
 
 use App\Enums\CustodyMovement;
+use App\Enums\UserRole;
 use App\Filament\Concerns\ExceptCashiers;
 use App\Filament\Forms\TextInput;
 use App\Filament\Resources\CustodyHandovers\Pages\CreateCustodyHandover;
@@ -14,6 +15,7 @@ use App\Models\Currency;
 use App\Models\CustodyHandover;
 use App\Models\CustodyHandoverLine;
 use App\Models\MainVault;
+use App\Models\User;
 use App\Models\WorkDay;
 use App\Support\Numbers;
 use App\Support\OpeningPhase;
@@ -33,6 +35,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 
@@ -56,7 +59,17 @@ class CustodyHandoverResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with(['dailyMovement', 'lines.currency', 'settlingReturns']);
+        $query = parent::getEloquentQuery()->with(['dailyMovement', 'lines.currency', 'settlingReturns', 'cashierVault']);
+        $user = Auth::user();
+
+        if ($user instanceof User && $user->role === UserRole::Admin && filled($user->operationalBranchId())) {
+            $query->whereHas(
+                'cashierVault',
+                fn (Builder $vaults): Builder => $vaults->where('branch_id', $user->operationalBranchId()),
+            );
+        }
+
+        return $query;
     }
 
     public static function canCreate(): bool
@@ -79,10 +92,24 @@ class CustodyHandoverResource extends Resource
      */
     public static function cashierOptions(): array
     {
-        return CashierVault::query()
+        $query = CashierVault::query()
             ->where('is_active', true)
             ->with('user')
-            ->orderBy('name')
+            ->orderBy('name');
+
+        $user = Auth::user();
+
+        if ($user instanceof User && $user->worksInBranch()) {
+            $branchId = $user->operationalBranchId();
+
+            if ($branchId === null) {
+                return [];
+            }
+
+            $query->where('branch_id', $branchId);
+        }
+
+        return $query
             ->get()
             ->mapWithKeys(fn (CashierVault $vault): array => [
                 $vault->id => $vault->name.($vault->user ? ' — '.$vault->user->name : ''),

@@ -3,7 +3,8 @@
     use App\Support\Numbers;
 
     $cell = 'padding:.55rem .85rem;border-bottom:1px solid color-mix(in srgb, currentColor 10%, transparent);';
-    $number = 'direction:ltr;text-align:left;font-variant-numeric:tabular-nums;';
+    $currencyHead = 'text-align:center;padding:.7rem .85rem;border-bottom:2px solid color-mix(in srgb, currentColor 25%, transparent);white-space:nowrap;';
+    $number = 'direction:ltr;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;';
     $showBranch = ($report['branch'] ?? null) === null;
 @endphp
 
@@ -30,9 +31,8 @@
                     <th style="text-align:right;padding:.7rem .85rem;border-bottom:2px solid color-mix(in srgb, currentColor 25%, transparent);">الفرع</th>
                 @endif
                 @foreach ($report['currencies'] as $currency)
-                    <th style="text-align:right;padding:.7rem .85rem;border-bottom:2px solid color-mix(in srgb, currentColor 25%, transparent);">
-                        {!! $currency['flag'] !!}
-                        <span style="margin-inline-start:.35rem;">{{ $currency['code'] }}</span>
+                    <th style="{{ $currencyHead }}">
+                        <span style="display:inline-flex;justify-content:center;width:100%;">{!! $currency['flag'] !!}</span>
                     </th>
                 @endforeach
             </tr>
@@ -55,7 +55,7 @@
                     @foreach ($report['currencies'] as $currency)
                         @php $amount = (float) ($row['balances'][$currency['id']] ?? 0); @endphp
                         <td style="{{ $cell }}{{ $number }}{{ $amount < 0 ? 'color:#dc2626;font-weight:700;' : '' }}">
-                            {{ CashierVaultBalancesReport::formatAmount($amount) }}
+                            <span style="display:inline-block;min-width:4.5rem;">{{ CashierVaultBalancesReport::formatAmount($amount) }}</span>
                         </td>
                     @endforeach
                 </tr>
@@ -76,7 +76,7 @@
                     @foreach ($report['currencies'] as $currency)
                         @php $total = (float) ($report['totals'][$currency['id']] ?? 0); @endphp
                         <td style="padding:.7rem .85rem;font-weight:800;border-top:2px solid color-mix(in srgb, currentColor 35%, transparent);{{ $number }}{{ $total < 0 ? 'color:#dc2626;' : '' }}">
-                            {{ Numbers::format($total, 3) }}
+                            <span style="display:inline-block;min-width:4.5rem;">{{ Numbers::format($total, 3) }}</span>
                         </td>
                     @endforeach
                 </tr>

@@ -28,6 +28,7 @@ class CentralBankRateServiceTest extends TestCase
 
         $this->assertSame('2026-11-26', $parsed['date']);
         $this->assertSame('الدولار الأمريكي', $parsed['rows'][0]['currency']);
+        $this->assertSame('USD', $parsed['rows'][0]['code']);
         $this->assertSame('6.4568', $parsed['rows'][0]['buy']);
         $this->assertSame('6.473', $parsed['rows'][0]['average']);
         $this->assertSame('6.4892', $parsed['rows'][0]['sell']);

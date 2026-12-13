@@ -16,6 +16,7 @@ class CashierVaultBalancesReport
     /**
      * أرصدة خزائن صرّافي الفرع لحظة العرض.
      *
+     * @param  list<string>|null  $currencyCodes
      * @return array{
      *     branch: array{id: int|null, name: string}|null,
      *     generated_at: string,
@@ -31,20 +32,45 @@ class CashierVaultBalancesReport
      *     totals: array<int, float>
      * }
      */
-    public static function present(?User $user = null, ?int $branchId = null): array
+    public static function present(?User $user = null, ?int $branchId = null, ?array $currencyCodes = null): array
     {
         $resolvedBranchId = self::resolveBranchId($user, $branchId);
-        $currencies = Currency::query()
-            ->where('is_active', true)
+        $currencyQuery = Currency::query()->where('is_active', true);
+
+        if ($currencyCodes !== null) {
+            $codes = array_values(array_filter(array_map(
+                static fn (mixed $code): string => strtoupper(trim((string) $code)),
+                $currencyCodes,
+            )));
+
+            $currencyQuery->whereIn('code', $codes);
+        }
+
+        $currencies = $currencyQuery
             ->orderBy('id')
             ->get()
+            ->when(
+                $currencyCodes !== null,
+                function ($collection) use ($currencyCodes) {
+                    $rank = collect($currencyCodes)
+                        ->map(static fn (mixed $code): string => strtoupper(trim((string) $code)))
+                        ->filter()
+                        ->values()
+                        ->flip()
+                        ->all();
+
+                    return $collection->sortBy(
+                        fn (Currency $currency): int => $rank[strtoupper((string) $currency->code)] ?? 99,
+                    );
+                },
+            )
+            ->values()
             ->map(fn (Currency $currency): array => [
                 'id' => (int) $currency->id,
                 'code' => (string) $currency->code,
                 'name' => (string) $currency->name,
                 'flag' => Currency::flagMarkup((string) $currency->code),
             ])
-            ->values()
             ->all();
 
         $vaults = CashierVault::query()

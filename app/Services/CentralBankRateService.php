@@ -9,11 +9,36 @@ use Throwable;
 class CentralBankRateService
 {
     /**
+     * @var array<string, string>
+     */
+    private const CURRENCY_CODES = [
+        'الدولار الأمريكي' => 'USD',
+        'اليورو' => 'EUR',
+        'الجنيه الاسترليني' => 'GBP',
+        'الدولار الكندي' => 'CAD',
+        'الدولار الاسترالي' => 'AUD',
+        'الفرنك السويسري' => 'CHF',
+        'الكرونر السويدي' => 'SEK',
+        'الكرونر النرويجي' => 'NOK',
+        'الكرونر الدنمركي' => 'DKK',
+        'الين الياباني' => 'JPY',
+        'الريال السعودي' => 'SAR',
+        'الدرهم الاماراتي' => 'AED',
+        'الدينار التونسي' => 'TND',
+        'الدينار الجزائري' => 'DZD',
+        'الدرهم المغربي' => 'MAD',
+        'اوقية موريتانية' => 'MRU',
+        'الروبل الروسي' => 'RUB',
+        'الليرة التركية' => 'TRY',
+        'الايوان الصيني' => 'CNY',
+    ];
+
+    /**
      * @return array{date: ?string, rows: list<array<string, string>>, error: ?string}
      */
     public function latest(): array
     {
-        $cached = Cache::get('cbl.exchange-rates.v2');
+        $cached = Cache::get('cbl.exchange-rates.v3');
 
         if (is_array($cached)) {
             return $cached;
@@ -34,7 +59,7 @@ class CentralBankRateService
                 return $this->failure();
             }
 
-            Cache::put('cbl.exchange-rates.v2', $parsed, now()->addHour());
+            Cache::put('cbl.exchange-rates.v3', $parsed, now()->addHour());
 
             return $parsed;
         } catch (Throwable) {
@@ -68,10 +93,14 @@ class CentralBankRateService
             }
 
             $date ??= $cells[0];
+            $name = $cells[1];
+            $code = $this->codeForName($name);
+
             $rows[] = [
-                '__key' => $cells[1],
+                '__key' => $code !== '' ? $code : $name,
                 'date' => $cells[0],
-                'currency' => $cells[1],
+                'currency' => $name,
+                'code' => $code,
                 'unit' => $cells[2],
                 'average' => $this->amount($cells[3]),
                 'sell' => $this->amount($cells[4]),
@@ -84,6 +113,13 @@ class CentralBankRateService
             'rows' => $rows,
             'error' => null,
         ];
+    }
+
+    public function codeForName(string $name): string
+    {
+        $name = trim($name);
+
+        return self::CURRENCY_CODES[$name] ?? '';
     }
 
     private function cellText(string $value): string

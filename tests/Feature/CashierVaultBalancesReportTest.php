@@ -155,6 +155,17 @@ class CashierVaultBalancesReportTest extends TestCase
             ->assertForbidden();
 
         $this->assertFalse(CashierVaultBalancesReportPage::canAccess());
+
+        $this->actingAs($manager);
+        $eur = Currency::withoutEvents(fn (): Currency => Currency::query()->create([
+            'code' => 'EUR',
+            'name' => 'يورو',
+            'is_active' => true,
+        ]));
+        $this->putBalance($vault, $eur, 50);
+        $filtered = CashierVaultBalancesReport::present($manager, currencyCodes: ['LYD', 'USD']);
+        $this->assertSame(['LYD', 'USD'], array_column($filtered['currencies'], 'code'));
+        $this->assertArrayNotHasKey($eur->id, $filtered['rows'][0]['balances']);
     }
 
     private function putBalance(CashierVault $vault, Currency $currency, float $amount): void

@@ -138,6 +138,16 @@ class DailyCustodyService
                 ]);
             }
 
+            if ($user instanceof User && $user->worksInBranch()) {
+                $branchId = $user->operationalBranchId();
+
+                if ($branchId === null || (int) $cashierVault->branch_id !== $branchId) {
+                    throw ValidationException::withMessages([
+                        'cashier_vault_id' => 'اختر صرافاً من فرعك فقط.',
+                    ]);
+                }
+            }
+
             $mainVaultId = $data['main_vault_id'] ?? MainVault::query()
                 ->where('branch_id', $cashierVault->branch_id)
                 ->value('id');
