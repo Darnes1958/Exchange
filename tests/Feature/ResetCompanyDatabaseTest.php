@@ -141,7 +141,7 @@ class ResetCompanyDatabaseTest extends TestCase
             '--force' => true,
         ])->assertSuccessful()
             ->expectsOutputToContain('رجب ادوال')
-            ->expectsOutputToContain('بسام (عام)');
+            ->expectsOutputToContain('زبون الفيزا: عام');
 
         $this->assertDefaults($cashierId, $blankCashierId);
 
@@ -170,7 +170,7 @@ class ResetCompanyDatabaseTest extends TestCase
         $this->assertNull($db->table('customers')->value('phone'));
         $this->assertTrue((bool) $db->table('customers')->value('is_general'));
 
-        $this->assertSame(['بسام'], $db->table('visa_suppliers')->pluck('name')->all());
+        $this->assertSame(['عام'], $db->table('visa_suppliers')->pluck('name')->all());
         $this->assertTrue((bool) $db->table('visa_suppliers')->value('is_general'));
 
         $this->assertSame(['الخزينة الرئيسية'], $db->table('main_vaults')->pluck('name')->all());

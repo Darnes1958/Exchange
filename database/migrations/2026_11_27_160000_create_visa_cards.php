@@ -36,7 +36,7 @@ return new class extends Migration
 
             if (! DB::connection($connection)->table('visa_suppliers')->where('is_general', true)->exists()) {
                 DB::connection($connection)->table('visa_suppliers')->insert([
-                    'name' => 'بسام',
+                    'name' => 'عام',
                     'phone' => null,
                     'is_general' => true,
                     'notes' => null,

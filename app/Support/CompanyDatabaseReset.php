@@ -409,7 +409,7 @@ class CompanyDatabaseReset
         ]);
 
         $db->table('visa_suppliers')->insert([
-            'name' => 'بسام',
+            'name' => 'عام',
             'phone' => null,
             'is_general' => true,
             'notes' => null,

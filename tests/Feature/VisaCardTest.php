@@ -135,7 +135,7 @@ class VisaCardTest extends TestCase
         ]);
 
         $this->supplier = new VisaSupplier;
-        $this->supplier->name = 'بسام';
+        $this->supplier->name = 'عام';
         $this->supplier->is_general = true;
         $this->supplier->save();
 

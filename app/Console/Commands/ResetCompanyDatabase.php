@@ -46,7 +46,7 @@ class ResetCompanyDatabase extends Command
         $this->line('الفرع: الفرع الرئيسي');
         $this->line('الخزينة: الخزينة الرئيسية');
         $this->line('الزبون: عام');
-        $this->line('زبون الفيزا: بسام (عام)');
+        $this->line('زبون الفيزا: عام');
         $this->line('العملات: '.$summary['currencies']);
         $this->line('الدول: '.$summary['countries']);
         $this->line('الحسابات الخارجية: '.$summary['external_accounts']);

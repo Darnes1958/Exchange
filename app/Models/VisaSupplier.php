@@ -17,7 +17,7 @@ class VisaSupplier extends CompanyModel
     {
         static::saving(function (VisaSupplier $supplier): void {
             if ($supplier->is_general) {
-                $supplier->name = 'بسام';
+                $supplier->name = 'عام';
                 $supplier->phone = null;
             }
         });

@@ -117,7 +117,7 @@ class VisaSupplierVoucherTest extends TestCase
         ]);
 
         $this->general = new VisaSupplier;
-        $this->general->name = 'بسام';
+        $this->general->name = 'عام';
         $this->general->is_general = true;
         $this->general->save();
 

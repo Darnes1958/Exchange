@@ -74,7 +74,7 @@ class VisaCardForm
                 ->label('الزبون المورد')
                 ->relationship('supplier', 'name', fn (Builder $query): Builder => $query->orderBy('id'))
                 ->default(fn (): mixed => VisaSupplier::generalId())
-                ->getOptionLabelFromRecordUsing(fn (VisaSupplier $supplier): string => $supplier->is_general ? 'بسام (عام)' : $supplier->name)
+                ->getOptionLabelFromRecordUsing(fn (VisaSupplier $supplier): string => $supplier->name)
                 ->searchable()
                 ->preload()
                 ->live()
