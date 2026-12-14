@@ -390,6 +390,7 @@ class ExternalTransferTest extends TestCase
         Schema::create('bank_accounts', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('local_bank_branch_id')->constrained('local_bank_branches');
+            $table->string('name')->nullable();
             $table->string('account_number')->unique();
             $table->string('type', 16);
             $table->boolean('is_active')->default(true);

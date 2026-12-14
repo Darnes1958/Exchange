@@ -39,6 +39,7 @@ class LocalBankAccountTest extends TestCase
         Schema::create('bank_accounts', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('local_bank_branch_id')->constrained('local_bank_branches');
+            $table->string('name')->nullable();
             $table->string('account_number')->unique();
             $table->string('type', 16);
             $table->boolean('is_active')->default(true);
@@ -60,11 +61,12 @@ class LocalBankAccountTest extends TestCase
         ]);
         $account = BankAccount::query()->create([
             'local_bank_branch_id' => $branch->id,
+            'name' => 'حساب تشغيل',
             'account_number' => '12345',
             'is_active' => true,
         ]);
 
-        $this->assertSame('مصرف الجمهورية — طرابلس — 12345', $account->fresh()->label());
+        $this->assertSame('حساب تشغيل — مصرف الجمهورية — طرابلس — 12345', $account->fresh()->label());
 
         try {
             LocalBankBranch::query()->create([

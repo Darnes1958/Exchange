@@ -45,8 +45,16 @@ class LocalBankAccountSelect
                             $query->orWhereKey($currentId);
                         }
                     })
+                    ->orderBy('name')
                     ->orderBy('account_number')
-                    ->pluck('account_number', 'id')
+                    ->get(['id', 'name', 'account_number'])
+                    ->mapWithKeys(function (BankAccount $account): array {
+                        $label = filled($account->name)
+                            ? $account->name.' — '.$account->account_number
+                            : $account->account_number;
+
+                        return [$account->id => $label];
+                    })
                     ->all();
             })
             ->visible(fn (Get $get): bool => $active($get) && ($inline || filled($get('local_bank_branch_id'))))

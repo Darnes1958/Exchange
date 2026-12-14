@@ -84,6 +84,7 @@ class AtmMachineResource extends Resource
                 ->options(fn (): array => AtmBankAccount::query()
                     ->with('bankBranch.bank')
                     ->where('is_active', true)
+                    ->orderBy('name')
                     ->orderBy('account_number')
                     ->get()
                     ->mapWithKeys(fn (AtmBankAccount $account): array => [$account->id => $account->label()])

@@ -41,6 +41,7 @@ class BankAccountStatementTest extends TestCase
         Schema::create('bank_accounts', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('local_bank_branch_id')->nullable();
+            $table->string('name')->nullable();
             $table->string('account_number');
             $table->string('type', 16)->default('local');
             $table->boolean('is_active')->default(true);

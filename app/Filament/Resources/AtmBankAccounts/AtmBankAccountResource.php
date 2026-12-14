@@ -112,6 +112,10 @@ class AtmBankAccountResource extends Resource
                 ->searchable()
                 ->required()
                 ->native(false),
+            TextInput::make('name')
+                ->label('اسم الحساب')
+                ->required()
+                ->maxLength(255),
             TextInput::make('account_number')
                 ->label('رقم الحساب')
                 ->required()
@@ -193,6 +197,7 @@ class AtmBankAccountResource extends Resource
     {
         return $table
             ->columns([
+                TextColumn::make('name')->label('اسم الحساب')->searchable(),
                 TextColumn::make('bankBranch.bank.name')->label('المصرف')->searchable(),
                 TextColumn::make('bankBranch.name')->label('الفرع')->searchable(),
                 TextColumn::make('account_number')->label('رقم الحساب')->searchable(),

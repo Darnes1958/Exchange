@@ -67,6 +67,7 @@ class BankTransferTest extends TestCase
         Schema::create('bank_accounts', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('local_bank_branch_id');
+            $table->string('name')->nullable();
             $table->string('account_number');
             $table->string('type', 16);
             $table->boolean('is_active')->default(true);

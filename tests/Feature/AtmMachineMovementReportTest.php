@@ -131,6 +131,7 @@ class AtmMachineMovementReportTest extends TestCase
         Schema::create('atm_bank_accounts', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('local_bank_branch_id');
+            $table->string('name')->nullable();
             $table->string('account_number');
             $table->boolean('is_active')->default(true);
             $table->text('notes')->nullable();

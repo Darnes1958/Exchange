@@ -11,6 +11,7 @@ class BankAccount extends CompanyModel
 {
     protected $fillable = [
         'local_bank_branch_id',
+        'name',
         'account_number',
         'type',
         'is_active',
@@ -24,6 +25,7 @@ class BankAccount extends CompanyModel
         });
 
         static::saving(function (BankAccount $account): void {
+            $account->name = trim((string) $account->name);
             $account->account_number = trim((string) $account->account_number);
 
             $branch = filled($account->local_bank_branch_id)
@@ -114,7 +116,12 @@ class BankAccount extends CompanyModel
         $bank = $this->bankBranch?->bank?->name;
         $branch = $this->bankBranch?->name;
 
-        return trim(implode(' — ', array_filter([$bank, $branch, $this->account_number], fn (mixed $part): bool => filled($part))));
+        return trim(implode(' — ', array_filter([
+            $this->name,
+            $bank,
+            $branch,
+            $this->account_number,
+        ], fn (mixed $part): bool => filled($part))));
     }
 
     public function allowsCurrency(Currency $currency): bool
